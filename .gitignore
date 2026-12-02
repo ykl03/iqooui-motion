@@ -1,0 +1,21 @@
+# build artifacts
+*.apk
+*.apk.idsig
+*.dex
+
+# local toolchain / signing material (never commit)
+toolchain/
+.apk-toolchain/
+*.keystore
+*.jks
+*.p12
+keystore.properties
+
+# local scratch
+.idea/
+.vscode/
+out/
+build/
+*.log
+.DS_Store
+Thumbs.db
