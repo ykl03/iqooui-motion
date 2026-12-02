@@ -1,0 +1,15 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.iqooui.motion" android:versionCode="16" android:versionName="2.0.0">
+    <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35" />
+    <queries><package android:name="com.android.settings" /><package android:name="com.android.contacts" /><package android:name="com.android.incallui" /><package android:name="com.android.phone" /><package android:name="com.vivo.systemuiplugin" /><package android:name="com.vivo.upslide" /><package android:name="com.vivo.SmartKey" /><package android:name="com.vivo.upnpserver" /><package android:name="com.iqoo.powersaving" /><package android:name="com.vivo.smartmultiwindow" /><package android:name="com.vivo.gamecube" /><package android:name="com.vivo.familycare.local" /><package android:name="com.vivo.assistant" /><package android:name="com.vivo.connbase" /><package android:name="com.vivo.audiofx" /></queries>
+    <application android:label="iqooui动图" android:icon="@drawable/ic_launcher" android:roundIcon="@drawable/ic_launcher" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:allowBackup="false">
+        <!-- Modern libxposed module: all module metadata lives in META-INF/xposed/.
+             Legacy xposedmodule/xposedscope meta-data is intentionally omitted so the
+             framework takes the modern (API 102) path. -->
+        <meta-data android:name="xposedmodule" android:value="true" />
+        <meta-data android:name="xposeddescription" android:value="为 vivo/OriginOS 设置与「关于手机」页面提供动图背景（GIF / WebP / MP4）；只改运行时显示，不写主题包。" />
+        <activity android:name=".PickerActivity" android:exported="true">
+            <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+        </activity>
+        <provider android:name=".ImageStore" android:authorities="dev.iqooui.motion.images" android:exported="true" android:grantUriPermissions="false" />
+    </application>
+</manifest>
