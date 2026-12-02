@@ -1,0 +1,88 @@
+# iqooui动图 (iqooui-motion)
+
+给 vivo / iQOO（OriginOS、FuntouchOS）的「设置」与「关于手机」页面加动图背景的 LSPosed 模块：
+顶部卡片、设置主页、二级页面、拨号器等都可以换成 GIF / 动态 WebP / 静音或带原声的 MP4。
+
+只改运行时显示，**不写系统分区、不改主题包、不改设备信息**。
+
+<p align="center">
+  <img src="docs/screenshot-1.jpg" width="320" alt="设置界面">
+  <img src="docs/screenshot-2.jpg" width="320" alt="页面背景开关">
+</p>
+
+## 功能
+
+- 顶部卡片：GIF / WebP / MP4，可关闭循环（播放一次停在最后一帧）
+- 进入「关于手机」时是否自动播放
+- MP4 原声播放，音量 0–100%（GIF / WebP 无声；页面背景始终静音）
+- 页面背景：设置主页、关于手机、二级及更深页面、拨号器，均可单独开关
+- 覆盖的厂商页面：通知与状态栏插件、电池各页、游戏魔盒、分屏 / 小窗、健康使用设备、
+  原子通知、双卡与移动网络、音质音效、投屏、导航、快捷功能等
+- 退出页面立即停止播放
+
+## 环境要求
+
+- Android 13 及以上（视频硬件解码需 API 29+，模块最低 API 28）
+- LSPosed（Zygisk 或 KernelSU 版本），模块 API 102
+- 目标系统：vivo / iQOO 的 OriginOS 或 FuntouchOS（设置应用为 `com.android.settings`）
+
+在其它 ROM 上模块不会生效，也不会导致系统应用崩溃：所有注入点都按包名与类名匹配，
+匹配不到就跳过。
+
+## 安装
+
+1. 安装 `AboutMotion-*.apk`（桌面名「iqooui动图」）。
+2. 在 LSPosed 中启用模块，勾选作用域（建议全勾，见下）。
+3. 重新打开对应应用；常驻进程（电话、电池、原子通知等）需要重启手机才会加载模块。
+
+作用域列表：
+
+```
+com.android.settings, com.android.phone, com.android.contacts, com.android.incallui,
+com.vivo.systemuiplugin, com.vivo.upslide, com.vivo.SmartKey, com.vivo.upnpserver,
+com.iqoopowersaving, com.vivo.smartmultiwindow, com.vivo.gamecube,
+com.vivo.familycare.local, com.vivo.assistant, com.vivo.connbase, com.vivo.audiofx
+```
+
+## 素材建议
+
+| 位置 | 推荐尺寸 | 说明 |
+| --- | --- | --- |
+| 顶部卡片 | 1248 × 699 以上（约 16:9） | 居中裁切填满，构图尽量居中 |
+| 页面背景 | 1440 × 3168（与屏幕同比例） | 全屏竖图，底部控件区别放重要内容 |
+| MP4 | 0.2–15 秒，长边 ≤ 1920，≤ 16 MiB | 保留原音轨（封装器支持的编码） |
+
+## 已知限制
+
+- **连接中心**：页面运行在 `com.vivo.handoff` 共享进程，不是独立包，LSPosed 按包注入无法命中。
+- 跳转到其它应用的入口不在范围：互传、打印、智能车载、移动KTV、空间音频、主题、文件管理、安全中心。
+- 原生 Jetpack Compose 页面（如「使用情况访问」）背景由 Compose 绘制，不显示动图。
+- 画面与声音分别解码，长循环下可能有毫秒级不同步。
+- 不同 ROM 版本的页面结构可能变化，匹配不到时该页面保持原样。
+
+## 构建
+
+Windows 用 `build.ps1`，Linux / macOS 用 `build.sh`；CI 见 `.github/workflows/build.yml`。
+
+见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。简述：
+
+```powershell
+$env:JAVA_HOME = "C:\path\to\jdk-17+"
+powershell -ExecutionPolicy Bypass -File build.ps1 -KeystorePassword <口令> -Toolchain <工具目录> -Output AboutMotion.apk
+```
+
+```bash
+ABOUTMOTION_KEYSTORE_PASSWORD=<口令> ./build.sh -t <工具目录> -k <keystore> -o AboutMotion.apk
+```
+
+仓库内不含签名密钥，请自备 keystore，并保证它不进版本库（`.gitignore` 已忽略）。
+CI 会自动从 Maven Central 取 libxposed API 并构建，见 `.github/workflows/build.yml`。
+
+## 致谢与来源
+
+- 由 AboutSpoof v3.5.0 的图片自定义部分演化而来（已移除全部设备信息修改功能）。
+- 使用 [libxposed API 102](https://github.com/libxposed/api)。
+
+## 许可
+
+[MIT](LICENSE)。仅供学习与个人使用；修改系统应用行为有风险，使用前请自行备份并确认可回滚。
