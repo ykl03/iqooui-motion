@@ -31,7 +31,7 @@
 
 ## 安装
 
-1. 安装 `AboutMotion-*.apk`（桌面名「iqooui动图」）。
+1. 在 [GitHub Releases](https://github.com/ykl03/iqooui-motion/releases) 的 Assets 中下载 `AboutMotion-*.apk` 并安装（桌面名「iqooui动图」），无需自行构建。
 2. 在 LSPosed 中启用模块，勾选作用域（建议全勾，见下）。
 3. 重新打开对应应用；常驻进程（电话、电池、原子通知等）需要重启手机才会加载模块。
 
