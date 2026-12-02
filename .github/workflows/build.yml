@@ -1,0 +1,48 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install SDK packages
+        run: sdkmanager --install "platforms;android-35" "build-tools;35.0.0" > /dev/null
+
+      - name: Assemble toolchain
+        run: |
+          mkdir -p toolchain/aapt2-bin toolchain/android-sdk/cmdline-tools/latest/bin
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          cp "$SDK/platforms/android-35/android.jar" toolchain/android-all-15.jar
+          cp "$SDK/build-tools/35.0.0/aapt2" toolchain/aapt2-bin/aapt2
+          chmod +x toolchain/aapt2-bin/aapt2
+          cp "$SDK/build-tools/35.0.0/apksigner" toolchain/apksigner
+          chmod +x toolchain/apksigner
+          curl -fsSL -o toolchain/libxposed-api-102.jar \
+            https://repo1.maven.org/maven2/io/github/libxposed/api/102.0.0/api-102.0.0.jar
+          ls -l toolchain
+
+      - name: Build (ephemeral CI key)
+        run: |
+          keytool -genkeypair -keystore ci.keystore -alias aboutmotion -keyalg RSA \
+            -keysize 2048 -validity 3650 -storepass ci-only -keypass ci-only \
+            -dname "CN=ci" > /dev/null 2>&1
+          chmod +x build.sh
+          ABOUTMOTION_KEYSTORE_PASSWORD=ci-only ./build.sh -t toolchain -k ci.keystore -a aboutmotion -o AboutMotion-ci.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AboutMotion-ci
+          path: AboutMotion-ci.apk
