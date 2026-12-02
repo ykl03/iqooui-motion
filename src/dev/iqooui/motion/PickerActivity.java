@@ -1,0 +1,423 @@
+package dev.iqooui.motion;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.drawable.Animatable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.Switch;
+import android.widget.TextView;
+import android.widget.Toast;
+import android.system.Os;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/** Settings UI: hero card, page backgrounds, playback options. */
+public final class PickerActivity extends Activity {
+    private static final int PICK_HERO = 101, PICK_BG = 102;
+    private static final int BG_COLOR = 0xFFF4F6FB, CARD = 0xFFFFFFFF, TEXT = 0xFF17181C,
+            SUB = 0xFF6B7280, ACCENT = 0xFF4C63E6, LINE = 0xFFE8EAF1;
+    private static final ExecutorService IO = Executors.newSingleThreadExecutor();
+    private LinearLayout panel;
+    private TextView heroStatus, bgStatus, volumeLabel;
+    private Button heroPick, bgPick, heroClear, bgClear;
+    private SeekBar volumeBar;
+    private boolean busy;
+    private Switch heroLoop, heroAutoplay, heroSound;
+    private Switch homeBackground, aboutBackground, subBackground, dialerBackground;
+
+    private int dp(int value) { return (int)(value * getResources().getDisplayMetrics().density + .5f); }
+
+    private GradientDrawable rounded(int color, float radius) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(radius * getResources().getDisplayMetrics().density);
+        return d;
+    }
+    private TextView label(String value, int size, int color, boolean bold) {
+        TextView v = new TextView(this);
+        v.setText(value); v.setTextSize(size); v.setTextColor(color);
+        if (bold) v.setTypeface(v.getTypeface(), android.graphics.Typeface.BOLD);
+        return v;
+    }
+    private LinearLayout card() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(rounded(CARD, 20));
+        box.setPadding(dp(18), dp(16), dp(18), dp(16));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(14);
+        panel.addView(box, lp);
+        return box;
+    }
+    private TextView section(LinearLayout parent, String title) {
+        TextView t = label(title, 13, SUB, true);
+        t.setPadding(dp(6), dp(2), 0, dp(8));
+        parent.addView(t);
+        return t;
+    }
+    private Switch switchRow(LinearLayout parent, String title, String note, boolean checked,
+            android.widget.CompoundButton.OnCheckedChangeListener listener) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(0, dp(10), 0, dp(6));
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView t = label(title, 16, TEXT, false);
+        head.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Switch sw = new Switch(this);
+        sw.setChecked(checked);
+        head.addView(sw);
+        row.addView(head);
+        if (note != null) {
+            TextView n = label(note, 12, SUB, false);
+            n.setPadding(0, dp(2), dp(8), 0);
+            row.addView(n);
+        }
+        parent.addView(row);
+        sw.setOnCheckedChangeListener(listener);
+        return sw;
+    }
+    private Button button(LinearLayout parent, String title, boolean primary, View.OnClickListener action) {
+        Button b = new Button(this);
+        b.setText(title);
+        b.setAllCaps(false);
+        b.setTextSize(15);
+        b.setTextColor(primary ? Color.WHITE : ACCENT);
+        b.setBackground(rounded(primary ? ACCENT : 0xFFEFF1FE, 14));
+        b.setStateListAnimator(null);
+        b.setOnClickListener(action);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
+        lp.topMargin = dp(8);
+        parent.addView(b, lp);
+        return b;
+    }
+    private LinearLayout buttonRow(LinearLayout parent) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(6);
+        parent.addView(row, lp);
+        return row;
+    }
+    private Button rowButton(LinearLayout row, String title, boolean primary, View.OnClickListener action) {
+        Button b = new Button(this);
+        b.setText(title);
+        b.setAllCaps(false);
+        b.setTextSize(14);
+        b.setTextColor(primary ? Color.WHITE : ACCENT);
+        b.setBackground(rounded(primary ? ACCENT : 0xFFEFF1FE, 14));
+        b.setStateListAnimator(null);
+        b.setOnClickListener(action);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        lp.rightMargin = dp(6);
+        row.addView(b, lp);
+        return b;
+    }
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(BG_COLOR);
+        scroll.setFitsSystemWindows(true);
+        panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(16), dp(18), dp(16), dp(28));
+        scroll.addView(panel);
+        setContentView(scroll);
+
+        // Header
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(0, dp(4), 0, dp(18));
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(getApplicationInfo().icon);
+        header.addView(icon, new LinearLayout.LayoutParams(dp(52), dp(52)));
+        LinearLayout titles = new LinearLayout(this);
+        titles.setOrientation(LinearLayout.VERTICAL);
+        titles.setPadding(dp(14), 0, 0, 0);
+        titles.addView(label("iqooui动图", 22, TEXT, true));
+        titles.addView(label("顶部卡片与设置页面动图背景", 13, SUB, false));
+        header.addView(titles, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        panel.addView(header);
+
+        // Playback card
+        LinearLayout play = card();
+        section(play, "顶部卡片播放");
+        heroLoop = switchRow(play, "循环播放", "关闭后只播一次，停在最后一帧", ImageStore.scopeEnabled(this, ImageStore.HERO_LOOP), null);
+        heroAutoplay = switchRow(play, "进入关于本机时自动播放", "关闭后只显示静态封面", ImageStore.scopeEnabled(this, ImageStore.HERO_AUTOPLAY), null);
+        heroSound = switchRow(play, "播放 MP4 原声", "仅 MP4 有效，GIF / WebP 无声", ImageStore.scopeEnabled(this, ImageStore.HERO_SOUND), null);
+        LinearLayout volumeRow = new LinearLayout(this);
+        volumeRow.setOrientation(LinearLayout.VERTICAL);
+        volumeRow.setPadding(0, dp(8), 0, 0);
+        volumeLabel = label("音量 50%", 14, SUB, false);
+        volumeRow.addView(volumeLabel);
+        volumeBar = new SeekBar(this);
+        volumeBar.setMax(100);
+        volumeBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int value, boolean fromUser) {
+                volumeLabel.setText("音量 " + value + "%");
+                if (fromUser) writeVolume(value / 100f);
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar) { }
+            @Override public void onStopTrackingTouch(SeekBar bar) { }
+        });
+        int saved = Math.round(readVolume() * 100);
+        volumeBar.setProgress(saved);
+        volumeLabel.setText("音量 " + saved + "%");
+        volumeRow.addView(volumeBar);
+        play.addView(volumeRow);
+
+        // Hero card
+        LinearLayout hero = card();
+        section(hero, "顶部卡片图片");
+        heroStatus = label("", 15, SUB, false);
+        hero.addView(label("推荐尺寸：1248 × 699 像素以上（约 16:9），横图效果最好", 12, SUB, false));
+        hero.addView(heroStatus);
+        LinearLayout heroRow = buttonRow(hero);
+        heroPick = rowButton(heroRow, "选择", true, v -> pick(PICK_HERO));
+        heroClear = rowButton(heroRow, "清除", false, v -> clear(Media.HERO));
+
+        // Page backgrounds
+        LinearLayout pages = card();
+        section(pages, "页面背景");
+        homeBackground = switchRow(pages, "设置主页", null, ImageStore.scopeEnabled(this, "home"), null);
+        aboutBackground = switchRow(pages, "关于本机", null, ImageStore.scopeEnabled(this, "about"), null);
+        subBackground = switchRow(pages, "二级及更深页面", null, ImageStore.scopeEnabled(this, "sub"), null);
+        dialerBackground = switchRow(pages, "拨号器", "默认关闭", ImageStore.scopeEnabled(this, "dialer"), null);
+        pages.addView(label("推荐尺寸：1440 × 3168 像素（与屏幕同比例，竖图更清晰）", 12, SUB, false));
+        bgStatus = label("", 15, SUB, false);
+        bgStatus.setPadding(0, dp(10), 0, 0);
+        pages.addView(bgStatus);
+        LinearLayout bgRow = buttonRow(pages);
+        bgPick = rowButton(bgRow, "选择背景", true, v -> pick(PICK_BG));
+        bgClear = rowButton(bgRow, "清除", false, v -> clear(Media.BG));
+
+        // Footer
+        LinearLayout footer = card();
+        section(footer, "说明");
+        TextView note = label("图片/GIF/WebP 或静音 MP4 均可作为媒体；MP4 会保留原声（AAC）。"
+                + "清除仅还原系统图，不会改动主题包。修改后重新进入对应页面生效。", 13, SUB, false);
+        note.setLineSpacing(dp(3), 1f);
+        footer.addView(note);
+        button(footer, "打开关于手机", false, v -> openAbout());
+
+        bindSwitch(heroLoop, ImageStore.HERO_LOOP);
+        bindSwitch(heroAutoplay, ImageStore.HERO_AUTOPLAY);
+        bindSwitch(heroSound, ImageStore.HERO_SOUND);
+        bindSwitch(homeBackground, "home");
+        bindSwitch(aboutBackground, "about");
+        bindSwitch(subBackground, "sub");
+        bindSwitch(dialerBackground, "dialer");
+        refresh();
+    }
+
+    private void bindSwitch(Switch sw, String scope) {
+        if (sw == null) return;
+        sw.setOnCheckedChangeListener((button, enabled) -> {
+            setScope(scope, enabled);
+            if (ImageStore.HERO_SOUND.equals(scope)) updateVolumeState();
+        });
+    }
+    private void updateVolumeState() {
+        boolean enabled = heroSound != null && heroSound.isChecked();
+        if (volumeBar != null) volumeBar.setEnabled(enabled);
+        if (volumeLabel != null) volumeLabel.setAlpha(enabled ? 1f : .4f);
+    }
+    private float readVolume() {
+        try (InputStream in = new java.io.FileInputStream(new File(getFilesDir(), ImageStore.VOLUME))) {
+            return Math.max(0f, Math.min(1f, Float.parseFloat(new String(load(in), StandardCharsets.UTF_8).trim())));
+        } catch (IOException | RuntimeException e) { return 0.5f; }
+    }
+    private void writeVolume(float value) {
+        try (FileOutputStream out = new FileOutputStream(new File(getFilesDir(), ImageStore.VOLUME))) {
+            out.write(String.valueOf(value).getBytes(StandardCharsets.UTF_8));
+        } catch (IOException e) { notifyUser("无法保存音量"); }
+    }
+
+    @Override protected void onResume() { super.onResume(); if (heroStatus != null) refresh(); }
+
+    private void setScope(String scope, boolean enabled) {
+        File marker = new File(getFilesDir(), "scope_" + scope + ".disabled");
+        if (ImageStore.HERO_LOOP.equals(scope) || ImageStore.HERO_AUTOPLAY.equals(scope)
+                || ImageStore.HERO_SOUND.equals(scope)) {
+            try {
+                if (enabled) {
+                    if (marker.exists() && !marker.delete()) throw new IOException("preference");
+                } else if (!marker.isFile() && !marker.createNewFile()) {
+                    throw new IOException("preference");
+                }
+            } catch (IOException | SecurityException e) {
+                notifyUser("无法保存播放设置");
+                refresh();
+            }
+            return;
+        }
+        if (scope.equals("dialer")) {
+            if (enabled) {
+                try (FileOutputStream out = new FileOutputStream(marker)) { out.write(1); }
+                catch (IOException e) { notifyUser("无法启用拨号器背景"); }
+            } else if (marker.exists()) marker.delete();
+        } else if (enabled) {
+            if (marker.exists()) marker.delete();
+        } else {
+            try (FileOutputStream out = new FileOutputStream(marker)) { out.write(1); }
+            catch (IOException e) { notifyUser("无法关闭背景"); }
+        }
+    }
+    private File file(String slot) { return new File(getFilesDir(), slot); }
+    private void refresh() {
+        boolean h = file(Media.HERO).isFile(), b = file(Media.BG).isFile();
+        sync(homeBackground, "home");
+        sync(aboutBackground, "about");
+        sync(subBackground, "sub");
+        sync(dialerBackground, "dialer");
+        sync(heroLoop, ImageStore.HERO_LOOP);
+        sync(heroAutoplay, ImageStore.HERO_AUTOPLAY);
+        sync(heroSound, ImageStore.HERO_SOUND);
+        updateVolumeState();
+        if (heroStatus != null) heroStatus.setText(h ? "已选择自定义媒体" : "跟随系统默认图片");
+        if (bgStatus != null) bgStatus.setText(b ? "已选择自定义背景" : "跟随系统默认背景");
+        if (heroPick != null) heroPick.setEnabled(!busy);
+        if (bgPick != null) bgPick.setEnabled(!busy);
+        if (heroClear != null) heroClear.setEnabled(!busy && h);
+        if (bgClear != null) bgClear.setEnabled(!busy && b);
+    }
+    private void sync(Switch sw, String scope) {
+        if (sw == null) return;
+        android.widget.CompoundButton.OnCheckedChangeListener listener = null;
+        sw.setOnCheckedChangeListener(null);
+        sw.setChecked(ImageStore.scopeEnabled(this, scope));
+        sw.setOnCheckedChangeListener((button, enabled) -> {
+            setScope(scope, enabled);
+            if (ImageStore.HERO_SOUND.equals(scope)) updateVolumeState();
+        });
+    }
+    private void notifyUser(String value) { Toast.makeText(this, value, Toast.LENGTH_LONG).show(); }
+    private void openAbout() {
+        try { startActivity(new Intent(android.provider.Settings.ACTION_DEVICE_INFO_SETTINGS)); }
+        catch (RuntimeException e) { notifyUser("请从系统设置打开关于手机"); }
+    }
+    private void clear(String slot) {
+        File f = file(slot);
+        if (f.exists() && !f.delete()) notifyUser("清除失败");
+        else notifyUser("已清除，重新进入关于手机查看");
+        refresh();
+    }
+    private void pick(int code) {
+        new android.app.AlertDialog.Builder(this).setTitle("选择媒体类型")
+                .setItems(new String[]{"图片 / GIF / WebP", "MP4 视频"},
+                        (dialog, which) -> openPicker(code, which == 1)).show();
+    }
+    private void openPicker(int code, boolean video) {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType(video ? "video/mp4" : "image/*");
+        if (video) i.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI,
+                android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Documents"));
+        Intent documents = new Intent(i).setPackage("com.android.documentsui");
+        try { startActivityForResult(documents, code); return; }
+        catch (android.content.ActivityNotFoundException ignored) { }
+        try { startActivityForResult(i, code); }
+        catch (RuntimeException e) { notifyUser("找不到系统文件选择器"); }
+    }
+    private static boolean hasAudio(File file) {
+        android.media.MediaExtractor ex = new android.media.MediaExtractor();
+        try {
+            ex.setDataSource(file.getAbsolutePath());
+            for (int i = 0; i < ex.getTrackCount(); i++) {
+                String mime = ex.getTrackFormat(i).getString(android.media.MediaFormat.KEY_MIME);
+                if (mime != null && mime.startsWith("audio/")) return true;
+            }
+        } catch (IOException | RuntimeException ignored) { }
+        finally { ex.release(); }
+        return false;
+    }
+    static byte[] load(InputStream in) throws IOException {
+        if (in == null) throw new IOException("无法打开图片");
+        try (InputStream source = in; ByteArrayOutputStream out = new ByteArrayOutputStream(64 * 1024)) {
+            byte[] buffer = new byte[32 * 1024];
+            for (int n; (n = source.read(buffer)) != -1;) {
+                if (Thread.currentThread().isInterrupted()) throw new IOException("已取消");
+                if (n > Media.MAX_BYTES - out.size()) throw new IOException("文件大于 16 MiB");
+                out.write(buffer, 0, n);
+            }
+            if (out.size() == 0) throw new IOException("图片是空文件");
+            return out.toByteArray();
+        }
+    }
+    @Override protected void onActivityResult(int code, int result, Intent data) {
+        super.onActivityResult(code,result,data);
+        if (result != RESULT_OK || data == null || (code != PICK_HERO && code != PICK_BG)) return;
+        Uri src = data.getData();
+        if (src == null || !"content".equals(src.getScheme())) return;
+        String slot = code == PICK_HERO ? Media.HERO : Media.BG;
+        busy = true; refresh();
+        IO.execute(() -> {
+            String message;
+            boolean saved = false;
+            File temp = null, input = null;
+            try {
+                byte[] bytes = load(getContentResolver().openInputStream(src));
+                if (ClipFrames.isClip(bytes)) throw new IOException("请选择 GIF、WebP、PNG、JPEG 或 MP4");
+                temp = File.createTempFile("import-", ".tmp", getFilesDir());
+                if (ClipFrames.isMp4(bytes)) {
+                    input = File.createTempFile("import-video-", ".mp4", getCacheDir());
+                    try (FileOutputStream out = new FileOutputStream(input)) { out.write(bytes); }
+                    VideoImport.remux(input, temp);
+                    try (RandomAccessFile out = new RandomAccessFile(temp, "rw")) { out.getFD().sync(); }
+                    boolean sourceAudio = hasAudio(input);
+                    boolean keptAudio = hasAudio(temp);
+                    message = !sourceAudio ? "视频已保存（该文件没有音轨）"
+                            : keptAudio ? "视频已保存（含原声）"
+                            : "视频已保存（音轨编码不受支持，已静音）";
+                } else {
+                    Drawable validated = Media.decode(bytes, slot);
+                    try (FileOutputStream out = new FileOutputStream(temp)) {
+                        out.write(bytes); out.getFD().sync();
+                    }
+                    message = validated instanceof Animatable ? "动图已保存" : "静态图片已保存";
+                }
+                Os.rename(temp.getAbsolutePath(), file(slot).getAbsolutePath());
+                saved = true;
+            } catch (Exception | OutOfMemoryError e) {
+                message = "导入失败，保留原有媒体。 " + (e.getMessage() == null ? "请选择更小的文件" : e.getMessage());
+            } finally {
+                if (temp != null && temp.exists()) temp.delete();
+                if (input != null) input.delete();
+            }
+            final String feedback = message;
+            final boolean open = saved;
+            runOnUiThread(() -> {
+                busy = false;
+                if (!isFinishing() && !isDestroyed()) {
+                    refresh();
+                    notifyUser(feedback);
+                    if (open) openAbout();
+                }
+            });
+        });
+    }
+}
