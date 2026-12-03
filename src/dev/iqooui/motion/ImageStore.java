@@ -19,6 +19,7 @@ public final class ImageStore extends ContentProvider {
     static final String HERO_AUTOPLAY = "hero_autoplay";
     static final String HERO_SOUND = "hero_sound";
     static final String VOLUME = "volume";
+    static final String HERO_AUDIO = "hero_audio";
     private static final String[] SCOPES = {"home", "about", "sub", "dialer", HERO_LOOP, HERO_AUTOPLAY, HERO_SOUND};
     static Uri uri(String slot) { return new Uri.Builder().scheme("content").authority(AUTH).appendPath(slot).build(); }
     static Uri volumeUri() { return new Uri.Builder().scheme("content").authority(AUTH).appendPath(VOLUME).build(); }
@@ -41,6 +42,13 @@ public final class ImageStore extends ContentProvider {
         int uid = Binder.getCallingUid();
         String caller = getCallingPackageSafely();
         String slot = uri.getLastPathSegment();
+        if (HERO_AUDIO.equals(slot)) {
+            // The selected audio is private to this app and the Settings card.
+            if (uid != getContext().getApplicationInfo().uid
+                    && !("com.android.settings".equals(normalizeCaller(caller)) && authorized(caller, uid)))
+                throw new SecurityException("Not allowed to read card audio");
+            return ParcelFileDescriptor.open(new File(getContext().getFilesDir(), HERO_AUDIO), ParcelFileDescriptor.MODE_READ_ONLY);
+        }
         if (VOLUME.equals(slot)) {
             if (uid != getContext().getApplicationInfo().uid && !authorized(caller, uid))
                 throw new SecurityException("Not allowed to read playback volume");

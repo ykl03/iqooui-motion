@@ -26,6 +26,7 @@ final class HardwareLoop {
         void onFrame();
         void onError(Exception e);
         default void onEnd(long lastFrameNs) { }
+        default void onLoop() { }
     }
 
     private HardwareLoop() {}
@@ -202,6 +203,7 @@ final class HardwareLoop {
                         if (!stopped(stop)) listener.onEnd(lastFrameNs);
                         return;
                     }
+                    listener.onLoop();
                     extractor.seekTo(0, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
                     codec.flush(); // Synchronous mode: no start() needed after flush.
                     inputEos = false;

@@ -5,44 +5,46 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
-
+          java-version: '17'
       - uses: android-actions/setup-android@v3
-
-      - name: Install SDK packages
-        run: sdkmanager --install "platforms;android-35" "build-tools;35.0.0" > /dev/null
-
-      - name: Assemble toolchain
+        with:
+          packages: ''
+      - name: Install Android platform and build tools
+        run: sdkmanager --install 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Fetch libxposed API
         run: |
-          mkdir -p toolchain/aapt2-bin toolchain/android-sdk/cmdline-tools/latest/bin
+          mkdir -p toolchain
+          curl --fail --silent --show-error --location --retry 3 \
+            https://repo.maven.apache.org/maven2/io/github/libxposed/api/102.0.0/api-102.0.0.aar \
+            -o "$RUNNER_TEMP/libxposed.aar"
+          echo "cfded6d221db78fadd94d90cffaee5417a2e2047  $RUNNER_TEMP/libxposed.aar" | sha1sum --check
+          unzip -p "$RUNNER_TEMP/libxposed.aar" classes.jar > toolchain/libxposed-api-102.jar
+      - name: Build and verify APK (ephemeral CI key)
+        run: |
           SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          cp "$SDK/platforms/android-35/android.jar" toolchain/android-all-15.jar
-          cp "$SDK/build-tools/35.0.0/aapt2" toolchain/aapt2-bin/aapt2
-          chmod +x toolchain/aapt2-bin/aapt2
-          cp "$SDK/build-tools/35.0.0/apksigner" toolchain/apksigner
-          chmod +x toolchain/apksigner
-          curl -fsSL -o toolchain/libxposed-api-102.jar \
-            https://repo1.maven.org/maven2/io/github/libxposed/api/102.0.0/api-102.0.0.jar
-          ls -l toolchain
-
-      - name: Build (ephemeral CI key)
-        run: |
-          keytool -genkeypair -keystore ci.keystore -alias aboutmotion -keyalg RSA \
-            -keysize 2048 -validity 3650 -storepass ci-only -keypass ci-only \
-            -dname "CN=ci" > /dev/null 2>&1
-          chmod +x build.sh
-          ABOUTMOTION_KEYSTORE_PASSWORD=ci-only ./build.sh -t toolchain -k ci.keystore -a aboutmotion -o AboutMotion-ci.apk
-
+          BT="$SDK/build-tools/35.0.0"
+          KEY="$RUNNER_TEMP/ci.keystore"
+          keytool -genkeypair -keystore "$KEY" -alias aboutmotion -keyalg RSA \
+            -keysize 2048 -validity 3650 -storepass ci-only -keypass ci-only -dname 'CN=CI test key'
+          ANDROID_JAR="$SDK/platforms/android-35/android.jar" \
+            AAPT2="$BT/aapt2" D8="$BT/d8" APKSIGNER="$BT/apksigner" \
+            ABOUTMOTION_KEYSTORE_PASSWORD=ci-only \
+            bash build.sh -t toolchain -k "$KEY" -a aboutmotion -o AboutMotion-ci.apk
       - uses: actions/upload-artifact@v4
         with:
           name: AboutMotion-ci
           path: AboutMotion-ci.apk
+          if-no-files-found: error
+

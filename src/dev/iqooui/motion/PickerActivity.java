@@ -32,13 +32,13 @@ import java.util.concurrent.Executors;
 
 /** Settings UI: hero card, page backgrounds, playback options. */
 public final class PickerActivity extends Activity {
-    private static final int PICK_HERO = 101, PICK_BG = 102;
+    private static final int PICK_HERO = 101, PICK_BG = 102, PICK_AUDIO = 103;
     private static final int BG_COLOR = 0xFFF4F6FB, CARD = 0xFFFFFFFF, TEXT = 0xFF17181C,
             SUB = 0xFF6B7280, ACCENT = 0xFF4C63E6, LINE = 0xFFE8EAF1;
     private static final ExecutorService IO = Executors.newSingleThreadExecutor();
     private LinearLayout panel;
-    private TextView heroStatus, bgStatus, volumeLabel;
-    private Button heroPick, bgPick, heroClear, bgClear;
+    private TextView heroStatus, bgStatus, volumeLabel, audioStatus;
+    private Button heroPick, bgPick, heroClear, bgClear, audioPick, audioClear;
     private SeekBar volumeBar;
     private boolean busy;
     private Switch heroLoop, heroAutoplay, heroSound;
@@ -169,7 +169,7 @@ public final class PickerActivity extends Activity {
         section(play, "顶部卡片播放");
         heroLoop = switchRow(play, "循环播放", "关闭后只播一次，停在最后一帧", ImageStore.scopeEnabled(this, ImageStore.HERO_LOOP), null);
         heroAutoplay = switchRow(play, "进入关于本机时自动播放", "关闭后只显示静态封面", ImageStore.scopeEnabled(this, ImageStore.HERO_AUTOPLAY), null);
-        heroSound = switchRow(play, "播放 MP4 原声", "仅 MP4 有效，GIF / WebP 无声", ImageStore.scopeEnabled(this, ImageStore.HERO_SOUND), null);
+        heroSound = switchRow(play, "播放 MP4 音频", "自定义音频优先；GIF、WebP 和页面背景始终无声", ImageStore.scopeEnabled(this, ImageStore.HERO_SOUND), null);
         LinearLayout volumeRow = new LinearLayout(this);
         volumeRow.setOrientation(LinearLayout.VERTICAL);
         volumeRow.setPadding(0, dp(8), 0, 0);
@@ -190,6 +190,16 @@ public final class PickerActivity extends Activity {
         volumeLabel.setText("音量 " + saved + "%");
         volumeRow.addView(volumeBar);
         play.addView(volumeRow);
+        audioStatus = label("", 13, SUB, false);
+        audioStatus.setPadding(0, dp(10), 0, 0);
+        play.addView(audioStatus);
+        LinearLayout audioRow = buttonRow(play);
+        audioPick = rowButton(audioRow, "选择音频", true, v -> {
+            try { startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*"), PICK_AUDIO); }
+            catch (RuntimeException e) { notifyUser("找不到系统文件选择器"); }
+        });
+        audioClear = rowButton(audioRow, "恢复原声", false, v -> clear(ImageStore.HERO_AUDIO));
 
         // Hero card
         LinearLayout hero = card();
@@ -219,7 +229,7 @@ public final class PickerActivity extends Activity {
         // Footer
         LinearLayout footer = card();
         section(footer, "说明");
-        TextView note = label("图片/GIF/WebP 或静音 MP4 均可作为媒体；MP4 会保留原声（AAC）。"
+        TextView note = label("支持图片、GIF、WebP 和 MP4。顶部 MP4 可独立选择音频（最大 16 MiB），页面背景保持静音。"
                 + "清除仅还原系统图，不会改动主题包。修改后重新进入对应页面生效。", 13, SUB, false);
         note.setLineSpacing(dp(3), 1f);
         footer.addView(note);
@@ -305,6 +315,10 @@ public final class PickerActivity extends Activity {
         if (bgPick != null) bgPick.setEnabled(!busy);
         if (heroClear != null) heroClear.setEnabled(!busy && h);
         if (bgClear != null) bgClear.setEnabled(!busy && b);
+        boolean custom = file(ImageStore.HERO_AUDIO).isFile();
+        if (audioStatus != null) audioStatus.setText(custom ? "已设置自定义音频，不播放视频原声" : "未设置自定义音频，使用视频原声");
+        if (audioPick != null) audioPick.setEnabled(!busy);
+        if (audioClear != null) audioClear.setEnabled(!busy && custom);
     }
     private void sync(Switch sw, String scope) {
         if (sw == null) return;
@@ -368,11 +382,42 @@ public final class PickerActivity extends Activity {
             return out.toByteArray();
         }
     }
+    private void importAudio(Uri source) {
+        busy = true; refresh();
+        IO.execute(() -> {
+            File temp = null;
+            String result;
+            try {
+                byte[] bytes = load(getContentResolver().openInputStream(source));
+                temp = File.createTempFile("import-audio-", ".tmp", getFilesDir());
+                try (FileOutputStream out = new FileOutputStream(temp)) {
+                    out.write(bytes); out.getFD().sync();
+                }
+                if (!hasAudio(temp)) throw new IOException("未识别到音频轨");
+                android.media.MediaPlayer validator = new android.media.MediaPlayer();
+                try {
+                    validator.setDataSource(temp.getAbsolutePath());
+                    validator.prepare(); // Verify local playback support without starting output.
+                } finally { validator.release(); }
+                Os.rename(temp.getAbsolutePath(), file(ImageStore.HERO_AUDIO).getAbsolutePath());
+                result = "自定义音频已保存，重新进入关于本机后生效";
+            } catch (Exception | OutOfMemoryError e) {
+                result = "无法导入音频，原设置未变。请选择系统支持且不超过 16 MiB 的音频文件。";
+            } finally { if (temp != null) temp.delete(); }
+            final String feedback = result;
+            runOnUiThread(() -> {
+                busy = false;
+                if (!isFinishing() && !isDestroyed()) { refresh(); notifyUser(feedback); }
+            });
+        });
+    }
+
     @Override protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code,result,data);
-        if (result != RESULT_OK || data == null || (code != PICK_HERO && code != PICK_BG)) return;
+        if (result != RESULT_OK || data == null || busy || (code != PICK_HERO && code != PICK_BG && code != PICK_AUDIO)) return;
         Uri src = data.getData();
         if (src == null || !"content".equals(src.getScheme())) return;
+        if (code == PICK_AUDIO) { importAudio(src); return; }
         String slot = code == PICK_HERO ? Media.HERO : Media.BG;
         busy = true; refresh();
         IO.execute(() -> {

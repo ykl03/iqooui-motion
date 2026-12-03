@@ -165,6 +165,10 @@ public final class AboutHook {
             });
             MODULE.hook(method(act, "onResume")).intercept(chain -> {
                 Object r = chain.proceed();
+                if (chain.getThisObject() instanceof android.app.Activity) {
+                    android.app.Activity activity = (android.app.Activity) chain.getThisObject();
+                    if (act.isInstance(activity)) HeroVideo.resumeCards(activity.getWindow().getDecorView());
+                }
                 schedule(chain.getThisObject());
                 return r;
             });
@@ -325,7 +329,10 @@ public final class AboutHook {
                     HeroVideo.keepTransitionFrame(root);
                     HeroVideo.stopPlaybackIn(root);
                 }
-                HeroVideo.stopAllAudio();
+                if (activity.getClass().getName().endsWith(".OriginDeviceSettingsActivity"))
+                    HeroVideo.stopPlaybackIn(activity.getWindow().getDecorView());
+                // Leaving the card page stops the custom track even when the card is a still image.
+                HeroAudio.stop();
                 return chain.proceed();
             });
         } catch (ReflectiveOperationException | RuntimeException e) { log("page pause hook failed: " + e); }
@@ -476,6 +483,9 @@ public final class AboutHook {
             final boolean loop = ImageStore.scopeEnabled(image.getContext(), ImageStore.HERO_LOOP);
             final boolean autoplay = ImageStore.scopeEnabled(image.getContext(), ImageStore.HERO_AUTOPLAY);
             final boolean sound = ImageStore.scopeEnabled(image.getContext(), ImageStore.HERO_SOUND);
+            // Custom audio is independent of the card media, so it also plays for a still image.
+            if (autoplay && sound && image.isAttachedToWindow() && image.isShown())
+                HeroAudio.start(image.getContext());
             if (info.mp4) {
                 if (!isReplacement(original)) {
                     // Show the last decoded frame at once so the stock photo never flashes.

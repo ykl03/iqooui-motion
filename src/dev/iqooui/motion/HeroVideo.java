@@ -75,7 +75,7 @@ final class HeroVideo implements TextureView.SurfaceTextureListener, View.OnAtta
     static void show(ImageView photo, Uri uri, long size, boolean loop, boolean sound, float volume) {
         HeroVideo existing = ACTIVE.get(photo);
         if (existing == null) existing = oneShotFor(photo);
-        if (existing != null && !existing.closed) { AboutHook.log("hero video skip: active player"); return; }
+        if (existing != null && !existing.closed) return;
         ACTIVE.remove(photo);
         if (!photo.isHardwareAccelerated()) { AboutHook.log("hero video skip: software window"); return; }
         if (!photo.isAttachedToWindow()) { AboutHook.log("hero video skip: detached"); return; }
@@ -199,7 +199,8 @@ final class HeroVideo implements TextureView.SurfaceTextureListener, View.OnAtta
             return true;
         }
         if (oneShot) {
-            boolean held = heldFrame.getDrawable() != null;
+            // Use a still only after the live texture has been lost.
+            boolean held = heldFrame.getDrawable() != null && !firstFrame;
             heldFrame.setAlpha(held ? 1f : 0f);
             texture.setAlpha(held ? 0f : 1f);
         }
@@ -303,28 +304,57 @@ final class HeroVideo implements TextureView.SurfaceTextureListener, View.OnAtta
         });
     }
 
-    private void startAudio() {
-        if (!sound || background || volume <= 0f) return;
+    private boolean cardPaused, audioPrepared;
+
+    /** Video soundtrack only. A selected custom audio file replaces it entirely. */
+    private void prepareAudio(AtomicBoolean stop) {
+        if (!sound || background || !Float.isFinite(volume) || volume <= 0f) return;
+        android.content.Context context = photo.getContext();
         stopAudio();
+        // Card audio has its own player and timeline; the MP4 track must stay silent.
+        if (HeroAudio.configured(context)) return;
+        android.media.MediaPlayer p = null;
         try {
-            android.media.MediaPlayer p = new android.media.MediaPlayer();
+            p = new android.media.MediaPlayer();
             p.setAudioAttributes(new android.media.AudioAttributes.Builder()
                     .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
                     .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MOVIE).build());
-            p.setDataSource(photo.getContext(), uri);
+            p.setDataSource(context, uri);
             p.setLooping(loopPlayback);
             p.setVolume(volume, volume);
-            p.prepare();
-            p.start();
+            p.setOnErrorListener((player, what, extra) -> {
+                if (audio == player) stopAudio();
+                AboutHook.log("hero audio unavailable: " + what + "/" + extra);
+                return true;
+            });
+            p.setOnPreparedListener(player -> {
+                if (audio != player || !canPlayAudio(stop)) return;
+                audioPrepared = true;
+                if (firstFrame) playPreparedAudio(player, stop);
+            });
             audio = p;
-        } catch (Exception e) { AboutHook.log("hero audio unavailable: " + e); }
+            p.prepareAsync();
+        } catch (Exception e) {
+            if (audio == p) stopAudio();
+            else if (p != null) p.release();
+            AboutHook.log("hero audio unavailable: " + e);
+        }
+    }
+    private boolean canPlayAudio(AtomicBoolean stop) {
+        return !closed && !cardPaused && session == stop && !stop.get()
+                && photo.isAttachedToWindow() && photo.isShown()
+                && texture.getWindowVisibility() == View.VISIBLE;
+    }
+    private void playPreparedAudio(android.media.MediaPlayer p, AtomicBoolean stop) {
+        if (p == null || audio != p || !audioPrepared || !canPlayAudio(stop)) return;
+        try { p.start(); }
+        catch (RuntimeException e) { stopAudio(); }
     }
     private void stopAudio() {
         android.media.MediaPlayer p = audio;
         audio = null;
-        if (p == null) return;
-        try { p.stop(); } catch (RuntimeException ignored) { }
-        try { p.release(); } catch (RuntimeException ignored) { }
+        audioPrepared = false;
+        if (p != null) try { p.release(); } catch (RuntimeException ignored) { }
     }
     /** Leaving the page: stop decoding and audio at once, keep the last frame on screen. */
     static void stopPlaybackIn(View root) {
@@ -352,13 +382,19 @@ final class HeroVideo implements TextureView.SurfaceTextureListener, View.OnAtta
         return false;
     }
     private void pauseNow() {
+        if (!background) cardPaused = true;
         stopAudio();
         session.set(true);
         if (firstFrame) snapshot();
     }
 
-    static void stopAllAudio() {
-        for (HeroVideo v : allPlayers()) if (v != null) v.stopAudio();
+    static void resumeCards(View root) {
+        for (HeroVideo v : allPlayers()) {
+            if (!v.background && isDescendant(v.photo, root)) {
+                v.cardPaused = false;
+                v.resumeVisibleSurface();
+            }
+        }
     }
 
     @Override public void onSurfaceTextureAvailable(SurfaceTexture st, int width, int height) {
@@ -370,7 +406,6 @@ final class HeroVideo implements TextureView.SurfaceTextureListener, View.OnAtta
             return;
         }
         if (closed) return;
-        if (!background) startAudio();
         session.set(true);
         currentTexture = st;
         resumeVisibleSurface();
@@ -378,12 +413,13 @@ final class HeroVideo implements TextureView.SurfaceTextureListener, View.OnAtta
 
     private void resumeVisibleSurface() {
         SurfaceTexture st = currentTexture;
-        if (closed || st == null || !session.get() || workers.contains(st)
+        if (closed || cardPaused || st == null || !session.get() || workers.contains(st)
                 || (oneShot && (oneShotStarted.get() || !workers.isEmpty()))
                 || !photo.isShown() || texture.getWindowVisibility() != View.VISIBLE) return;
         final AtomicBoolean stop = new AtomicBoolean();
         session = stop;
         firstFrame = false;
+        if (!background) prepareAudio(stop);
         final Surface surface = new Surface(st);
         workers.add(st);
         DECODERS.execute(() -> {
@@ -394,7 +430,7 @@ final class HeroVideo implements TextureView.SurfaceTextureListener, View.OnAtta
                 main.postDelayed(() -> {
                     if (!closed && session == stop && !stop.get() && !firstFrame) {
                         AboutHook.log("video timeout after decoder worker start");
-                        if (oneShot) stop.set(true); else close(false);
+                        if (oneShot) { stop.set(true); stopAudio(); } else close(false);
                     }
                 }, 5000);
                 HardwareLoop.play(photo.getContext().getApplicationContext(), uri, surface,
@@ -404,12 +440,13 @@ final class HeroVideo implements TextureView.SurfaceTextureListener, View.OnAtta
                     }
                     @Override public void onFrame() { }
                     @Override public void onEnd(long lastFrameNs) {
+                        main.post(() -> { if (session == stop) stopAudio(); });
                         awaitFinalFrame(st, lastFrameNs);
                     }
                     @Override public void onError(Exception e) {
                         main.post(() -> { if (!closed && session == stop && !stop.get()) {
                             AboutHook.log("video playback failed: " + e);
-                            if (!oneShot) close(true);
+                            if (oneShot) stopAudio(); else close(true);
                         } });
                     }
                 });
@@ -428,6 +465,7 @@ final class HeroVideo implements TextureView.SurfaceTextureListener, View.OnAtta
         if (!closed && (managedBackground() ? backgroundSurface != null && backgroundSurface.texture == st : currentTexture == st) && !firstFrame) {
             if (callAllowed != null && !callAllowed.getAsBoolean()) { main.post(() -> close(false)); return; }
             firstFrame=true; texture.setAlpha(callAllowed == null ? 1f : .72f);
+            if (currentTexture == st) playPreparedAudio(audio, session);
         }
         if (oneShot) {
             if (currentTexture == st) captureFinalFrame(st);
@@ -518,6 +556,7 @@ final class HeroVideo implements TextureView.SurfaceTextureListener, View.OnAtta
             revealHeldFrame();
         }
         currentTexture = null;
+        stopAudio();
         session.set(true);
         posterSaved = false;
         if (!workers.contains(st)) return true;
@@ -528,7 +567,9 @@ final class HeroVideo implements TextureView.SurfaceTextureListener, View.OnAtta
         if (oneShot && !closed && observer == null) observeLayout();
     }
     @Override public void onViewDetachedFromWindow(View view) {
+        stopAudio();
         if (oneShot) {
+            session.set(true);
             stopObservingLayout();
             main.post(() -> { if (photo.getParent() != host) close(false); });
             return;
