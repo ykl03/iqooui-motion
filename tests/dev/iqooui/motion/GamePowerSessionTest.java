@@ -24,6 +24,17 @@ public final class GamePowerSessionTest {
         check(!GamePowerSession.eligible(19, 100, true), "low battery");
         check(!GamePowerSession.eligible(50, 100, false), "unhealthy battery");
         check(!GamePowerSession.eligible(50, 0, true), "invalid scale");
-        System.out.println("PASS: 17 game power assertions");
+        s.leave(); s.enter(); s.power(true);
+        check(!s.takeOwnedCharge(), "preexisting or manual charge is not owned");
+        check(s.claim(), "attempt stock enable");
+        check(!s.takeOwnedCharge(), "unconfirmed request is not owned");
+        s.enabledByModule();
+        check(s.takeOwnedCharge(), "exit takes module-owned charge");
+        check(!s.takeOwnedCharge(), "repeated exit must not send another off request");
+        s.enabledByModule(); s.relinquishCharge();
+        check(!s.takeOwnedCharge(), "manual takeover relinquishes ownership");
+        s.enabledByModule(); s.power(false);
+        check(!s.takeOwnedCharge(), "unplug leaves shutdown to OriginOS");
+        System.out.println("PASS: 24 game power assertions");
     }
 }

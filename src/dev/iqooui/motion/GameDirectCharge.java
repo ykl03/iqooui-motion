@@ -41,6 +41,8 @@ final class GameDirectCharge {
             final GamePowerSession session = new GamePowerSession();
             Object owner;
             Context app;
+            Object ownedController;
+            boolean moduleAction;
             final Runnable attempt = this::requestIfEligible;
 
             void enter(Object managerObject) {
@@ -68,7 +70,18 @@ final class GameDirectCharge {
             }
             void leave() {
                 main.removeCallbacks(attempt);
+                Object stock = ownedController;
+                ownedController = null;
+                boolean owned = session.takeOwnedCharge();
                 session.leave();
+                if (owned && stock != null) {
+                    try {
+                        if (Boolean.TRUE.equals(open.invoke(stock))) {
+                            invokeStock(stock, false);
+                            Log.i(TAG, "Sent stock off request on game exit");
+                        }
+                    } catch (Exception | LinkageError e) { Log.w(TAG, "Stock off request skipped", e); }
+                }
                 owner = null;
                 Context previous = app;
                 app = null;
@@ -76,7 +89,9 @@ final class GameDirectCharge {
                 catch (RuntimeException ignored) { }
             }
             void update(Intent battery) {
-                session.power(wired(battery));
+                boolean connected = wired(battery);
+                if (!connected) ownedController = null;
+                session.power(connected);
                 if (session.pending()) {
                     if (!main.hasCallbacks(attempt)) main.postDelayed(attempt, 250);
                 } else main.removeCallbacks(attempt);
@@ -86,6 +101,11 @@ final class GameDirectCharge {
                 if (Intent.ACTION_SCREEN_OFF.equals(event.getAction())) leave();
                 else if (Intent.ACTION_POWER_DISCONNECTED.equals(event.getAction())) update(null);
                 else if (Intent.ACTION_BATTERY_CHANGED.equals(event.getAction())) update(event);
+            }
+            void invokeStock(Object stock, boolean enable) throws ReflectiveOperationException {
+                moduleAction = true;
+                try { request.invoke(stock, enable, null); }
+                finally { moduleAction = false; }
             }
             void requestIfEligible() {
                 if (!session.pending() || app == null) return;
@@ -106,12 +126,24 @@ final class GameDirectCharge {
                                     && battery.getIntExtra(BatteryManager.EXTRA_HEALTH, -1) == BatteryManager.BATTERY_HEALTH_GOOD)) return;
                     Object stock = current.invoke(owner);
                     if (stock == null || Boolean.TRUE.equals(open.invoke(stock))) return;
-                    request.invoke(stock, true, null);
+                    invokeStock(stock, true);
+                    if (Boolean.TRUE.equals(open.invoke(stock))) {
+                        session.enabledByModule();
+                        ownedController = stock;
+                    }
                     Log.i(TAG, "Sent stock sidebar request; actual power mode is managed by OriginOS");
                 } catch (Exception | LinkageError e) { Log.w(TAG, "Stock request skipped", e); }
             }
         }
         Watch watch = new Watch();
+        module.hook(request).intercept(chain -> {
+            if (Looper.myLooper() == main.getLooper() && !watch.moduleAction
+                    && watch.ownedController == chain.getThisObject()) {
+                watch.ownedController = null;
+                watch.session.relinquishCharge();
+            }
+            return chain.proceed();
+        });
         module.hook(lifecycle).intercept(chain -> {
             boolean entering = Boolean.TRUE.equals(chain.getArg(0));
             Object owner = chain.getThisObject();
