@@ -227,7 +227,7 @@ public final class PickerActivity extends Activity {
         bgClear = rowButton(bgRow, "清除", false, v -> clear(Media.BG));
 
         LinearLayout charge = card();
-        section(charge, "游戏直驱供电 · 本地实验");
+        section(charge, "游戏直驱供电");
         Switch chargeSwitch = switchRow(charge, "游戏前台自动请求直驱供电",
                 "默认关闭。先插线再进游戏、或游戏中插线均可触发。保留原厂确认，实际状态由系统决定。",
                 ImageStore.scopeEnabled(this, ImageStore.CHARGE_ON_GAME), null);
