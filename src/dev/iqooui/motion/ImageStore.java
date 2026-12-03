@@ -20,7 +20,9 @@ public final class ImageStore extends ContentProvider {
     static final String HERO_SOUND = "hero_sound";
     static final String VOLUME = "volume";
     static final String HERO_AUDIO = "hero_audio";
-    private static final String[] SCOPES = {"home", "about", "sub", "dialer", HERO_LOOP, HERO_AUTOPLAY, HERO_SOUND};
+    static final String CHARGE_ON_GAME = "experimental_charge_on_game";
+    static final String CHARGE_MARKER = "experimental-charge.enabled";
+    private static final String[] SCOPES = {"home", "about", "sub", "dialer", HERO_LOOP, HERO_AUTOPLAY, HERO_SOUND, CHARGE_ON_GAME};
     static Uri uri(String slot) { return new Uri.Builder().scheme("content").authority(AUTH).appendPath(slot).build(); }
     static Uri volumeUri() { return new Uri.Builder().scheme("content").authority(AUTH).appendPath(VOLUME).build(); }
     static Uri scopeUri(String scope) { return new Uri.Builder().scheme("content").authority(AUTH).appendPath("scope_" + scope).build(); }
@@ -56,6 +58,9 @@ public final class ImageStore extends ContentProvider {
         }
         if (slot.startsWith("scope_")) {
             String scope = slot.substring(6);
+            if (CHARGE_ON_GAME.equals(scope) && uid != getContext().getApplicationInfo().uid
+                    && !(GameDirectCharge.PKG.equals(normalizeCaller(caller)) && authorized(caller, uid)))
+                throw new SecurityException("GameCube preference is private");
             if (!isScope(scope) || !scopeEnabledLocal(scope)) throw new FileNotFoundException();
             if (uid != getContext().getApplicationInfo().uid && !authorized(caller, uid))
                 throw new SecurityException("Not allowed to read scope state");
@@ -70,6 +75,8 @@ public final class ImageStore extends ContentProvider {
 
     private boolean isScope(String scope) { for (String s : SCOPES) if (s.equals(scope)) return true; return false; }
     private boolean scopeEnabledLocal(String scope) {
+        if (CHARGE_ON_GAME.equals(scope))
+            return new File(getContext().getFilesDir(), CHARGE_MARKER).isFile();
         File marker = new File(getContext().getFilesDir(), "scope_" + scope + ".disabled");
         return scope.equals("dialer") ? marker.exists() : !marker.exists();
     }
