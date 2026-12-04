@@ -301,7 +301,6 @@ public final class AboutHook {
                 java.lang.ref.WeakReference<View> ref = PAGE_ROOT.remove(activity);
                 View root = ref == null ? null : ref.get();
                 if (root != null) {
-                    HeroVideo.keepTransitionFrame(root);
                     HeroVideo.stopPlaybackIn(root);
                 }
                 if (activity.getClass().getName().endsWith(".OriginDeviceSettingsActivity"))
@@ -355,12 +354,12 @@ public final class AboutHook {
                 replaceBackground(root);
                 if ("com.iqoo.powersaving".equals(activity.getPackageName()))
                     BatteryBackdrop.prepare(root);
-                if (PageCanvas.applies(activity.getPackageName())) PageCanvas.prepare(root);
+                if (PageCanvas.applies(activity.getPackageName(), scope)) PageCanvas.prepare(root, scope);
             }
             else {
                 HeroVideo.hide(root);
                 if ("com.iqoo.powersaving".equals(activity.getPackageName())) BatteryBackdrop.restore(root);
-                if (PageCanvas.applies(activity.getPackageName())) PageCanvas.restore(root);
+                if (PageCanvas.applies(activity.getPackageName(), scope)) PageCanvas.restore(root);
                 if (root.getBackground() instanceof HeroDrawable) {
                     Animatable animation = running.remove(root);
                     if (animation != null) animation.stop();
@@ -559,7 +558,8 @@ public final class AboutHook {
             SlotInfo info = slotInfo(view.getContext(), uri);
             if (info == null) return;
             if (info.mp4) {
-                HeroVideo.showBackground(view, uri, info.size);
+                HeroVideo.showBackground(view, uri, info.size, info.identity,
+                        ImageStore.scopeEnabled(view.getContext(), ImageStore.BG_RESUME));
                 return;
             }
             byte[] bytes = readSlot(view.getContext(), uri);
@@ -581,8 +581,8 @@ public final class AboutHook {
     }
 
     static final class SlotInfo {
-        final boolean mp4; final long size;
-        SlotInfo(boolean mp4, long size) { this.mp4 = mp4; this.size = size; }
+        final boolean mp4; final long size; final String identity;
+        SlotInfo(boolean mp4, long size, String identity) { this.mp4 = mp4; this.size = size; this.identity = identity; }
     }
 
     /** Reads only the file header and size, so page resumes stay cheap. */
@@ -594,11 +594,17 @@ public final class AboutHook {
             long size = pfd.getStatSize();
             byte[] head = new byte[16];
             int n;
+            String identity = null;
             try (java.io.InputStream in = new android.os.ParcelFileDescriptor.AutoCloseInputStream(pfd)) {
+                try {
+                    android.system.StructStat stat = android.system.Os.fstat(pfd.getFileDescriptor());
+                    identity = stat.st_dev + ":" + stat.st_ino + ":" + stat.st_mtim.tv_sec
+                            + ":" + stat.st_mtim.tv_nsec + ":" + size;
+                } catch (android.system.ErrnoException ignored) { }
                 n = in.read(head);
             }
             if (n < 12) return null;
-            return new SlotInfo(ClipFrames.isMp4(head), size);
+            return new SlotInfo(ClipFrames.isMp4(head), size, identity);
         } catch (IOException | RuntimeException absent) {
             return null;
         }

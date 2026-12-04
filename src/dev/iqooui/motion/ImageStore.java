@@ -18,11 +18,12 @@ public final class ImageStore extends ContentProvider {
     static final String HERO_LOOP = "hero_loop";
     static final String HERO_AUTOPLAY = "hero_autoplay";
     static final String HERO_SOUND = "hero_sound";
+    static final String BG_RESUME = "bg_resume";
     static final String VOLUME = "volume";
     static final String HERO_AUDIO = "hero_audio";
     static final String CHARGE_ON_GAME = "experimental_charge_on_game";
     static final String CHARGE_MARKER = "experimental-charge.enabled";
-    private static final String[] SCOPES = {"home", "about", "sub", "dialer", HERO_LOOP, HERO_AUTOPLAY, HERO_SOUND, CHARGE_ON_GAME};
+    private static final String[] SCOPES = {"home", "about", "sub", "dialer", HERO_LOOP, HERO_AUTOPLAY, HERO_SOUND, BG_RESUME, CHARGE_ON_GAME};
     static Uri uri(String slot) { return new Uri.Builder().scheme("content").authority(AUTH).appendPath(slot).build(); }
     static Uri volumeUri() { return new Uri.Builder().scheme("content").authority(AUTH).appendPath(VOLUME).build(); }
     static Uri scopeUri(String scope) { return new Uri.Builder().scheme("content").authority(AUTH).appendPath("scope_" + scope).build(); }
@@ -78,7 +79,7 @@ public final class ImageStore extends ContentProvider {
         if (CHARGE_ON_GAME.equals(scope))
             return new File(getContext().getFilesDir(), CHARGE_MARKER).isFile();
         File marker = new File(getContext().getFilesDir(), "scope_" + scope + ".disabled");
-        return scope.equals("dialer") ? marker.exists() : !marker.exists();
+        return (scope.equals("dialer") || BG_RESUME.equals(scope)) ? marker.exists() : !marker.exists();
     }
     private String getCallingPackageSafely() {
         try { return getCallingPackage(); }

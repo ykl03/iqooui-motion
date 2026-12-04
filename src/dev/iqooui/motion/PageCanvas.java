@@ -11,17 +11,19 @@ import java.util.WeakHashMap;
 final class PageCanvas {
     private static final WeakHashMap<View, Drawable> SAVED = new WeakHashMap<>();
 
-    static boolean applies(String pkg) {
+    static boolean applies(String pkg, String scope) {
+        if ("com.android.settings".equals(pkg) || "com.vivo.systemuiplugin".equals(pkg))
+            return "sub".equals(scope);
         return "com.vivo.gamecube".equals(pkg) || "com.vivo.assistant".equals(pkg)
                 || "com.android.phone".equals(pkg) || "com.vivo.connbase".equals(pkg)
                 || "com.android.contacts".equals(pkg);
     }
 
-    static void prepare(final View root) {
+    static void prepare(final View root, String scope) {
         walk(root, true);
         // Preference lists inflate after onPostResume; retry briefly, scoped only.
         for (long delay : new long[]{250, 700}) root.postDelayed(() -> {
-            if (root.isAttachedToWindow() && ImageStore.scopeEnabled(root.getContext(), "sub")) {
+            if (root.isAttachedToWindow() && ImageStore.scopeEnabled(root.getContext(), scope)) {
                 walk(root, true);
             }
         }, delay);
@@ -42,6 +44,11 @@ final class PageCanvas {
                         && view.getHeight() >= root.getHeight() * .85f
                         && view.getBackground() != null
                         && isPageCanvas(view)) {
+                    if ("com.android.settings".equals(root.getContext().getPackageName())) {
+                        android.util.Log.i("AboutMotion", "Clear subpage canvas "
+                                + view.getResources().getResourceEntryName(view.getId())
+                                + " " + view.getBackground().getClass().getSimpleName());
+                    }
                     SAVED.put(view, view.getBackground());
                     view.setBackground(null);
                 }
@@ -58,6 +65,17 @@ final class PageCanvas {
         try {
             String owner = view.getResources().getResourcePackageName(view.getId());
             String entry = view.getResources().getResourceEntryName(view.getId());
+            if ("com.android.settings".equals(owner))
+                return view instanceof ViewGroup
+                        && ("content_parent".equals(entry) || "content_frame".equals(entry)
+                        || "bbk_zonelist_bottom".equals(entry) || "nestedlayout".equals(entry)
+                        || "recycler_view".equals(entry));
+            if ("android".equals(owner) && "com.android.settings".equals(view.getContext().getPackageName()))
+                return view instanceof ViewGroup && "list_container".equals(entry);
+            if ("com.vivo.systemuiplugin".equals(owner))
+                return view instanceof ViewGroup && ("ceil".equals(entry)
+                        || "nested_scroll_layout".equals(entry) || "main_content".equals(entry)
+                        || "notification_settings".equals(entry) || "notification_settings_layout".equals(entry));
             if ("com.android.contacts".equals(owner))
                 return !entry.contains("toolbar") && !entry.contains("tool_bar")
                         && !entry.contains("title") && !entry.contains("dialpad_key");
@@ -72,7 +90,9 @@ final class PageCanvas {
             return false;
         } catch (RuntimeException noId) {
             // Anonymous full-screen color wrapper observed on the GameCube settings list.
-            return view.getId() == View.NO_ID && view instanceof ViewGroup
+            return !"com.android.settings".equals(view.getContext().getPackageName())
+                    && !"com.vivo.systemuiplugin".equals(view.getContext().getPackageName())
+                    && view.getId() == View.NO_ID && view instanceof ViewGroup
                     && view.getBackground() instanceof ColorDrawable;
         }
     }

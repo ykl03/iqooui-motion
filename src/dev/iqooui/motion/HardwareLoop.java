@@ -24,6 +24,7 @@ final class HardwareLoop {
     interface Listener {
         void onSize(int w, int h);
         void onFrame();
+        default void onSubmitted(long ptsUs) { }
         void onError(Exception e);
         default void onEnd(long lastFrameNs) { }
         default void onLoop() { }
@@ -38,8 +39,14 @@ final class HardwareLoop {
     /** Blocks until stopped, failed, or a single pass completes. Callbacks run on this worker. */
     static void play(Context context, Uri slot, Surface surface, AtomicBoolean stop,
                      boolean loop, Listener listener) {
+        play(context, slot, surface, stop, loop, -1, listener);
+    }
+
+    static void play(Context context, Uri slot, Surface surface, AtomicBoolean stop,
+                     boolean loop, long resumeUs, Listener listener) {
         AboutHook.log("HW play entry stop=" + stop.get() + " surface=" + (surface != null && surface.isValid()) + " uri=" + slot);
         if (stopped(stop)) return;
+        long startNs = System.nanoTime();
         MediaExtractor extractor = null;
         MediaCodec codec = null;
         Exception failure = null;
@@ -68,6 +75,8 @@ final class HardwareLoop {
             }
             if (track < 0) throw new IOException("No video track in slot");
             extractor.selectTrack(track);
+            long originUs = Math.max(0, extractor.getSampleTime());
+            if (resumeUs > originUs) extractor.seekTo(resumeUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
             String decoder = chooseDecoder(format, mime);
             Log.i(TAG, "HardwareLoop chose=" + decoder + " mime=" + mime);
             if (stopped(stop)) return;
@@ -78,7 +87,7 @@ final class HardwareLoop {
             codec.start();
             AboutHook.log("HW codec started");
             Log.i(TAG, "HardwareLoop codec started");
-            decode(extractor, codec, format, surface, stop, loop, listener);
+            decode(extractor, codec, format, surface, stop, loop, originUs, resumeUs, listener, startNs, slot.getLastPathSegment());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (Exception e) {
@@ -118,7 +127,8 @@ final class HardwareLoop {
     }
 
     private static void decode(MediaExtractor extractor, MediaCodec codec, MediaFormat input,
-                               Surface surface, AtomicBoolean stop, boolean loop, Listener listener)
+                               Surface surface, AtomicBoolean stop, boolean loop, long originUs,
+                               long resumeUs, Listener listener, long setupNs, String slot)
             throws IOException, InterruptedException {
         MediaCodec.BufferInfo output = new MediaCodec.BufferInfo();
         int rotation = input.getInteger(MediaFormat.KEY_ROTATION, 0);
@@ -129,7 +139,7 @@ final class HardwareLoop {
         int width = 0, height = 0;
         MediaFormat display = input;
         boolean inputEos = false;
-        boolean rendered = false;
+        boolean rendered = false, everRendered = false;
         long firstPtsUs = 0, lastPtsUs = 0, startNs = 0, lastDeltaUs = frameUs;
         long lastFrameNs = 0;
         long progressNs = System.nanoTime();
@@ -150,7 +160,7 @@ final class HardwareLoop {
             } else if (index >= 0) {
                 boolean eos = (output.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
                 boolean frame = output.size > 0 && (output.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0;
-                if (frame) {
+                if (frame && (resumeUs < 0 || output.presentationTimeUs >= resumeUs)) {
                     int w = display.getInteger(MediaFormat.KEY_WIDTH, 0);
                     int h = display.getInteger(MediaFormat.KEY_HEIGHT, 0);
                     if (display.containsKey("crop-left") && display.containsKey("crop-right")) {
@@ -185,20 +195,26 @@ final class HardwareLoop {
                     lastFrameNs = System.nanoTime();
                     codec.releaseOutputBuffer(index, lastFrameNs);
                     if (!rendered) AboutHook.log("HW first frame queued to surface");
-                    if (!rendered) Log.i(TAG, "HardwareLoop first frame submitted");
+                    if (!everRendered) {
+                        everRendered = true;
+                        Log.i(TAG, "Video first output slot=" + slot + " ptsUs=" + ptsUs
+                                + " elapsedMs=" + TimeUnit.NANOSECONDS.toMillis(lastFrameNs - setupNs));
+                    }
                     if (stopped(stop)) return;
                     lastPtsUs = ptsUs;
                     rendered = true;
+                    listener.onSubmitted(ptsUs);
                     listener.onFrame(); // Submitted to the Surface, not a compositor acknowledgment.
                 } else {
                     codec.releaseOutputBuffer(index, false);
                 }
                 if (eos && !stopped(stop)) {
-                    if (!rendered) throw new IOException("Video yielded no frames");
+                    if (!rendered && resumeUs <= originUs) throw new IOException("Video yielded no frames");
                     // Leave the final frame visible for its share of the video timeline.
                     long elapsedUs = Math.max(0, lastPtsUs - firstPtsUs);
-                    long endUs = durationUs > elapsedUs ? durationUs : elapsedUs + lastDeltaUs;
-                    if (!waitUntil(deadline(startNs, endUs), surface, stop)) return;
+                    long remainingDurationUs = durationUs - Math.max(0, firstPtsUs - originUs);
+                    long endUs = remainingDurationUs > elapsedUs ? remainingDurationUs : elapsedUs + lastDeltaUs;
+                    if (rendered && !waitUntil(deadline(startNs, endUs), surface, stop)) return;
                     if (!loop) {
                         if (!stopped(stop)) listener.onEnd(lastFrameNs);
                         return;
@@ -208,6 +224,7 @@ final class HardwareLoop {
                     codec.flush(); // Synchronous mode: no start() needed after flush.
                     inputEos = false;
                     rendered = false;
+                    resumeUs = -1;
                     lastDeltaUs = frameUs;
                 }
             }

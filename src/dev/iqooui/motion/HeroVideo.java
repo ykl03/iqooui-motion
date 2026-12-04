@@ -30,6 +30,11 @@ final class HeroVideo implements TextureView.SurfaceTextureListener, View.OnAtta
     private static final java.util.concurrent.ExecutorService BACKGROUND_DECODER =
             java.util.concurrent.Executors.newSingleThreadExecutor();
     private static HeroVideo foregroundBackground;
+    private static final BackgroundProgress BACKGROUND_PROGRESS = new BackgroundProgress();
+    private String backgroundIdentity;
+    // Distinct from the old cache: earlier snapshots were stretched to the host ratio.
+    private String backgroundPosterSlot = "bg-ratio";
+    private BackgroundProgress.Track backgroundTrack;
     private BackgroundSurface backgroundSurface;
     private boolean pagePlaying;
     private static final class BackgroundSurface {
@@ -60,6 +65,8 @@ final class HeroVideo implements TextureView.SurfaceTextureListener, View.OnAtta
     private final java.util.Set<SurfaceTexture> workers = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
     private final java.util.Set<SurfaceTexture> detachedTextures = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
     private boolean closed, firstFrame, snapshotPending, parentDetaching;
+    private long statsStartNs, lastTextureNs;
+    private int textureFrames;
     private android.media.MediaPlayer audio;
     private boolean sound, loopPlayback;
     private float volume = 0.5f;
@@ -94,13 +101,24 @@ final class HeroVideo implements TextureView.SurfaceTextureListener, View.OnAtta
         try { player.attach(); }
         catch (RuntimeException e) { player.close(false); AboutHook.log("video layer unavailable: " + e); }
     }
-    static void showBackground(View root, Uri uri, long size) {
+    static void showBackground(View root, Uri uri, long size, String identity, boolean resume) {
+        BackgroundProgress.Track track = BACKGROUND_PROGRESS.select(identity, resume);
         HeroVideo existing = ACTIVE.get(root);
-        if (existing != null && !existing.closed) { existing.resumeBackground(); return; }
+        if (existing != null && !existing.closed) {
+            if (java.util.Objects.equals(existing.backgroundIdentity, identity) && existing.posterSize == size) {
+                existing.backgroundTrack = track;
+                existing.resumeBackground();
+                return;
+            }
+            existing.close(false);
+        }
         if (!root.isHardwareAccelerated() || !root.isAttachedToWindow()) return;
         if (!(root instanceof ViewGroup)) return;
         HeroVideo player = new HeroVideo(root, (ViewGroup) root, uri, true);
         player.posterSize = size;
+        player.backgroundIdentity = identity;
+        if (identity != null) player.backgroundPosterSlot += "_" + Integer.toHexString(identity.hashCode());
+        player.backgroundTrack = track;
         ACTIVE.put(root, player);
         try { player.resumeBackground(); player.attach(); }
         catch (RuntimeException e) { player.close(false); AboutHook.log("background video layer unavailable: " + e); }
@@ -114,10 +132,6 @@ final class HeroVideo implements TextureView.SurfaceTextureListener, View.OnAtta
         try { player.attach(); } catch (RuntimeException e) { player.close(true); }
     }
     /** Keep the rendered surface and a still frame throughout the outgoing page animation. */
-    static void keepTransitionFrame(View root) {
-        HeroVideo player = ACTIVE.get(root);
-        if (player != null && !player.closed && player.background) player.pauseBackground();
-    }
     static void hide(View photo) {
         HeroVideo player = ACTIVE.remove(photo);
         if (player == null) player = oneShotFor(photo);
@@ -156,8 +170,8 @@ final class HeroVideo implements TextureView.SurfaceTextureListener, View.OnAtta
             poster = new ImageView(photo.getContext());
             poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
             poster.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            poster.setTranslationZ(-1f);
-            android.graphics.Bitmap last = Posters.get(photo.getContext(), Media.BG, posterSize);
+            poster.setTranslationZ(-2f); // Always below the live texture.
+            android.graphics.Bitmap last = Posters.get(photo.getContext(), backgroundPosterSlot, posterSize);
             if (last != null) poster.setImageBitmap(last);
             ViewGroup.LayoutParams full = host instanceof FrameLayout
                     ? new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -258,6 +272,7 @@ final class HeroVideo implements TextureView.SurfaceTextureListener, View.OnAtta
     private void pauseBackground() {
         if (!managedBackground() || !pagePlaying) return;
         if (firstFrame) snapshot();
+        statsStartNs = 0;
         // Keep the displayed texture and poster alive, including during the exit animation.
         pagePlaying = false;
         if (foregroundBackground == this) foregroundBackground = null;
@@ -272,20 +287,34 @@ final class HeroVideo implements TextureView.SurfaceTextureListener, View.OnAtta
         if (closed || !pagePlaying || state == null || state.destroyed || state.stop != null) return;
         final AtomicBoolean stop = new AtomicBoolean();
         state.stop = stop;
+        if (backgroundTrack != null && backgroundTrack.position() >= 0 && poster != null) {
+            Bitmap last = Posters.get(photo.getContext(), backgroundPosterSlot, posterSize);
+            if (last != null) {
+                poster.setImageBitmap(last);
+            }
+        }
         state.users++;
         final android.content.Context context = photo.getContext().getApplicationContext();
+        final BackgroundProgress.Track track = backgroundTrack;
+        int[] origin = new int[2];
+        host.getLocationInWindow(origin);
+        android.util.Log.i("AboutMotion", "BG viewport=" + host.getWidth() + "x" + host.getHeight()
+                + " at=" + origin[0] + "," + origin[1] + " page=" + photo.getContext().getClass().getSimpleName());
         BACKGROUND_DECODER.execute(() -> {
             Surface surface = null;
             try {
                 if (!stop.get()) {
                     surface = new Surface(state.texture);
-                    HardwareLoop.play(context, uri, surface, stop, new HardwareLoop.Listener() {
+                    long resumeUs = track == null ? -1 : track.position();
+                    android.util.Log.i("AboutMotion", "BG request resumeUs=" + resumeUs + " enabled=" + (track != null));
+                    HardwareLoop.play(context, uri, surface, stop, true, resumeUs, new HardwareLoop.Listener() {
                         @Override public void onSize(int w, int h) {
                             main.post(() -> { if (!closed && state.stop == stop) {
                                 videoW = w; videoH = h; transform();
                             }});
                         }
                         @Override public void onFrame() { }
+                        @Override public void onSubmitted(long ptsUs) { if (track != null) track.rendered(ptsUs); }
                         @Override public void onError(Exception e) {
                             main.post(() -> { if (!closed && state.stop == stop)
                                 AboutHook.log("page background playback failed: " + e); });
@@ -361,7 +390,9 @@ final class HeroVideo implements TextureView.SurfaceTextureListener, View.OnAtta
         if (root == null) return;
         for (HeroVideo v : allPlayers()) {
             if (v == null || v.closed) continue;
-            if (v.photo == root || isDescendant(v.photo, root)) v.pauseNow();
+            if (v.photo != root && !isDescendant(v.photo, root)) continue;
+            if (v.managedBackground()) v.pauseBackground();
+            else v.pauseNow();
         }
     }
     private static java.util.List<HeroVideo> allPlayers() {
@@ -462,6 +493,8 @@ final class HeroVideo implements TextureView.SurfaceTextureListener, View.OnAtta
     }
     @Override public void onSurfaceTextureSizeChanged(SurfaceTexture st,int w,int h) { transform(); }
     @Override public void onSurfaceTextureUpdated(SurfaceTexture st) {
+        if (!closed && (managedBackground() ? pagePlaying && backgroundSurface != null && backgroundSurface.texture == st
+                : currentTexture == st && !session.get())) measureTexture(st);
         if (!closed && (managedBackground() ? backgroundSurface != null && backgroundSurface.texture == st : currentTexture == st) && !firstFrame) {
             if (callAllowed != null && !callAllowed.getAsBoolean()) { main.post(() -> close(false)); return; }
             firstFrame=true; texture.setAlpha(callAllowed == null ? 1f : .72f);
@@ -476,6 +509,23 @@ final class HeroVideo implements TextureView.SurfaceTextureListener, View.OnAtta
             main.postDelayed(this::snapshot, 400);
         }
     }
+    // Diagnostic build: measure distinct frames acquired by TextureView, not screen refreshes.
+    private void measureTexture(SurfaceTexture st) {
+        long timestamp = st.getTimestamp(), now = System.nanoTime();
+        if (timestamp <= 0 || timestamp == lastTextureNs) return;
+        lastTextureNs = timestamp;
+        if (statsStartNs == 0 || now - statsStartNs > 6_000_000_000L) {
+            statsStartNs = now;
+            textureFrames = 0;
+        } else if (++textureFrames > 0 && now - statsStartNs >= 3_000_000_000L) {
+            long ms = (now - statsStartNs) / 1_000_000L;
+            android.util.Log.i("AboutMotion", "Video texture slot=" + uri.getLastPathSegment()
+                    + " frames=" + textureFrames + " elapsedMs=" + ms);
+            statsStartNs = now;
+            textureFrames = 0;
+        }
+    }
+
     private void awaitFinalFrame(SurfaceTexture st, long lastFrameNs) {
         CountDownLatch captured = new CountDownLatch(1);
         main.post(() -> {
@@ -526,11 +576,18 @@ final class HeroVideo implements TextureView.SurfaceTextureListener, View.OnAtta
         snapshotPending = false;
         if (closed || !texture.isAvailable() || texture.getWidth() <= 0) return;
         try {
-            int divisor = background ? 3 : 1;
-            android.graphics.Bitmap frame = texture.getBitmap(
-                    Math.max(1, texture.getWidth() / divisor), Math.max(1, texture.getHeight() / divisor));
+            int w = texture.getWidth(), h = texture.getHeight();
+            if (background) {
+                // TextureView readback ignores setTransform(). Request the video's aspect
+                // ratio, then let the poster perform the same center crop as the live layer.
+                if (videoW <= 0 || videoH <= 0 || !firstFrame) return;
+                float scale = Math.min(1f, 1080f / Math.max(videoW, videoH));
+                w = Math.max(1, Math.round(videoW * scale));
+                h = Math.max(1, Math.round(videoH * scale));
+            }
+            android.graphics.Bitmap frame = texture.getBitmap(w, h);
             if (frame != null) {
-                Posters.put(photo.getContext(), background ? Media.BG : Media.HERO, posterSize, frame);
+                Posters.put(photo.getContext(), background ? backgroundPosterSlot : Media.HERO, posterSize, frame);
                 posterSaved = true;
                 if (poster != null) poster.setImageBitmap(frame);
             }

@@ -42,6 +42,8 @@ final class Posters {
     static synchronized void put(Context context, String slot, long size, Bitmap frame) {
         if (context == null || size <= 0 || frame == null) return;
         String k = key(slot, size);
+        String family = slot.startsWith("bg-ratio") ? "bg-ratio" : slot + "-";
+        MEMORY.keySet().removeIf(name -> name.startsWith(family) && !name.equals(k));
         MEMORY.put(k, frame);
         final File dir = context.getCacheDir();
         final File target = file(context, k);
@@ -55,7 +57,7 @@ final class Posters {
                 return;
             }
             if (!temp.renameTo(target)) { temp.delete(); return; }
-            File[] old = dir.listFiles((d, name) -> name.startsWith("aboutmotion-poster-" + slot + "-")
+            File[] old = dir.listFiles((d, name) -> name.startsWith("aboutmotion-poster-" + family)
                     && !name.equals(target.getName()));
             if (old != null) for (File f : old) f.delete();
         });

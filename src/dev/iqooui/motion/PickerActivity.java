@@ -45,7 +45,7 @@ public final class PickerActivity extends Activity {
     private SeekBar volumeBar;
     private boolean busy;
     private Switch heroLoop, heroAutoplay, heroSound;
-    private Switch homeBackground, aboutBackground, subBackground, dialerBackground;
+    private Switch homeBackground, aboutBackground, subBackground, dialerBackground, backgroundResume;
 
     private int dp(int value) { return (int)(value * getResources().getDisplayMetrics().density + .5f); }
 
@@ -221,6 +221,8 @@ public final class PickerActivity extends Activity {
         aboutBackground = switchRow(pages, "关于本机", null, ImageStore.scopeEnabled(this, "about"), null);
         subBackground = switchRow(pages, "二级及更深页面", null, ImageStore.scopeEnabled(this, "sub"), null);
         dialerBackground = switchRow(pages, "拨号器", "默认关闭", ImageStore.scopeEnabled(this, "dialer"), null);
+        backgroundResume = switchRow(pages, "视频背景续播", "默认关闭。同一进程内进出设置页面时接着上次位置播放，离开时暂停。",
+                ImageStore.scopeEnabled(this, ImageStore.BG_RESUME), null);
         pages.addView(label("推荐尺寸：1440 × 3168 像素（与屏幕同比例，竖图更清晰）", 12, SUB, false));
         bgStatus = label("", 15, SUB, false);
         bgStatus.setPadding(0, dp(10), 0, 0);
@@ -276,6 +278,7 @@ public final class PickerActivity extends Activity {
         bindSwitch(aboutBackground, "about");
         bindSwitch(subBackground, "sub");
         bindSwitch(dialerBackground, "dialer");
+        bindSwitch(backgroundResume, ImageStore.BG_RESUME);
         refresh();
     }
 
@@ -392,6 +395,13 @@ public final class PickerActivity extends Activity {
             }
             return;
         }
+        if (ImageStore.BG_RESUME.equals(scope)) {
+            try {
+                if (enabled && !marker.isFile() && !marker.createNewFile()) throw new IOException();
+                if (!enabled && marker.exists() && !marker.delete()) throw new IOException();
+            } catch (IOException | SecurityException e) { notifyUser("无法保存视频背景续播设置"); refresh(); }
+            return;
+        }
         if (scope.equals("dialer")) {
             if (enabled) {
                 try (FileOutputStream out = new FileOutputStream(marker)) { out.write(1); }
@@ -411,6 +421,7 @@ public final class PickerActivity extends Activity {
         sync(aboutBackground, "about");
         sync(subBackground, "sub");
         sync(dialerBackground, "dialer");
+        sync(backgroundResume, ImageStore.BG_RESUME);
         sync(heroLoop, ImageStore.HERO_LOOP);
         sync(heroAutoplay, ImageStore.HERO_AUTOPLAY);
         sync(heroSound, ImageStore.HERO_SOUND);
@@ -571,6 +582,7 @@ public final class PickerActivity extends Activity {
             String message;
             boolean saved = false;
             File temp = null, input = null;
+            long start = android.os.SystemClock.elapsedRealtime();
             try {
                 input = File.createTempFile("import-media-", ".tmp", getCacheDir());
                 long declared = MediaInput.contentSize(getContentResolver(), src);
@@ -614,6 +626,8 @@ public final class PickerActivity extends Activity {
                 }
                 Os.rename(temp.getAbsolutePath(), file(slot).getAbsolutePath());
                 saved = true;
+                if (video) android.util.Log.i("AboutMotion", "Video import finished slot=" + slot
+                        + " bytes=" + file(slot).length() + " elapsedMs=" + (android.os.SystemClock.elapsedRealtime() - start));
             } catch (Exception | OutOfMemoryError e) {
                 message = "导入失败，保留原有媒体。 " + (e.getMessage() == null ? "请选择更小的文件" : e.getMessage());
             } finally {
