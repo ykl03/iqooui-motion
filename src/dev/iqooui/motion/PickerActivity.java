@@ -263,7 +263,7 @@ public final class PickerActivity extends Activity {
         // Footer
         LinearLayout footer = card();
         section(footer, "说明");
-        TextView note = label("支持图片、GIF、WebP 和 MP4。顶部 MP4 可独立选择音频（最大 16 MiB），页面背景保持静音。"
+        TextView note = label("支持图片、GIF、WebP 和 MP4。MP4 最大 100 MB，不限制时长，长边不超过 1920 像素。自定义音频最大 16 MiB，页面背景保持静音。"
                 + "清除仅还原系统图，不会改动主题包。修改后重新进入对应页面生效。", 13, SUB, false);
         note.setLineSpacing(dp(3), 1f);
         footer.addView(note);
@@ -572,12 +572,10 @@ public final class PickerActivity extends Activity {
             boolean saved = false;
             File temp = null, input = null;
             try {
-                byte[] bytes = load(getContentResolver().openInputStream(src));
-                if (ClipFrames.isClip(bytes)) throw new IOException("请选择 GIF、WebP、PNG、JPEG 或 MP4");
+                input = File.createTempFile("import-media-", ".tmp", getCacheDir());
+                boolean mp4 = MediaInput.stage(getContentResolver().openInputStream(src), input);
                 temp = File.createTempFile("import-", ".tmp", getFilesDir());
-                if (ClipFrames.isMp4(bytes)) {
-                    input = File.createTempFile("import-video-", ".mp4", getCacheDir());
-                    try (FileOutputStream out = new FileOutputStream(input)) { out.write(bytes); }
+                if (mp4) {
                     VideoImport.remux(input, temp);
                     try (RandomAccessFile out = new RandomAccessFile(temp, "rw")) { out.getFD().sync(); }
                     boolean sourceAudio = hasAudio(input);
@@ -586,6 +584,8 @@ public final class PickerActivity extends Activity {
                             : keptAudio ? "视频已保存（含原声）"
                             : "视频已保存（音轨编码不受支持，已静音）";
                 } else {
+                    byte[] bytes = load(new java.io.FileInputStream(input));
+                    if (ClipFrames.isClip(bytes)) throw new IOException("请选择 GIF、WebP、PNG、JPEG 或 MP4");
                     Drawable validated = Media.decode(bytes, slot);
                     try (FileOutputStream out = new FileOutputStream(temp)) {
                         out.write(bytes); out.getFD().sync();

@@ -27,7 +27,7 @@ final class ClipFrames extends Drawable implements Animatable {
     private Bitmap bitmap;
     private final Runnable tick = this::invalidateSelf;
 
-    static boolean isMp4(byte[] b) { return b.length >= 16 && b[4]=='f' && b[5]=='t' && b[6]=='y' && b[7]=='p'; }
+    static boolean isMp4(byte[] b) { return MediaInput.isMp4(b, b.length); }
     static boolean isClip(byte[] b) { return b.length >= 4 && b[0]=='A' && b[1]=='M' && b[2]=='F' && b[3]=='1'; }
 
     static byte[] convert(File mp4) throws IOException {

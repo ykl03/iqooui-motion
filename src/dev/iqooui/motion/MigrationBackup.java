@@ -14,7 +14,8 @@ final class MigrationBackup {
             "scope_hero_loop.disabled", "scope_hero_autoplay.disabled", "scope_hero_sound.disabled");
     private static long limit(String name) {
         if ("volume".equals(name)) return 64;
-        return name.startsWith("scope_") ? 0 : 16L * 1024 * 1024;
+        if ("hero".equals(name) || "bg".equals(name)) return MediaInput.MAX_MP4_BYTES;
+        return name.startsWith("scope_") ? 0 : MediaInput.MAX_IMAGE_BYTES;
     }
     private static void copy(InputStream from, OutputStream to, long max) throws IOException {
         byte[] buf = new byte[8192];

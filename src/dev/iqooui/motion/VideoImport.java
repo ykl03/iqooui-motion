@@ -3,7 +3,6 @@ package dev.iqooui.motion;
 import android.media.MediaCodec;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
-import android.media.MediaMetadataRetriever;
 import android.media.MediaMuxer;
 
 import java.io.File;
@@ -13,17 +12,15 @@ import java.nio.ByteBuffer;
 /** Copies one encoded video track into a silent MP4 without decoding any frames. */
 final class VideoImport {
     private static final int MAX_SIDE = 1920;
-    private static final long MIN_DURATION_US = 200_000, MAX_DURATION_US = 15_000_000;
-    private static final String LIMITS = "MP4 须为 0.2–15 秒，长边不超过 1920 像素";
+    private static final String LIMITS = "MP4 长边不能超过 1920 像素，且须包含有效的视频时长";
 
     private VideoImport() { }
 
     /** Writes to a disposable output file; the caller syncs and publishes it on success. */
     static void remux(File source, File output) throws IOException {
         long sourceSize = source.length();
-        if (sourceSize <= 0 || sourceSize > Media.MAX_BYTES)
-            throw new IOException("MP4 不能为空或大于 16 MiB");
-        checkContainerDuration(source);
+        if (sourceSize <= 0 || sourceSize > MediaInput.MAX_MP4_BYTES)
+            throw new IOException("MP4 不能为空或大于 100 MB");
         MediaExtractor extractor = new MediaExtractor();
         try {
             extractor.setDataSource(source.getAbsolutePath());
@@ -40,28 +37,13 @@ final class VideoImport {
                 extractor.selectTrack(track);
                 int audioTrack = selectAudio(extractor);
                 writeVideo(extractor, format, rotation, durationUs, audioTrack, output);
-                if (output.length() <= 0 || output.length() > Media.MAX_BYTES)
-                    throw new IOException("静音 MP4 不能为空或大于 16 MiB");
+                if (output.length() <= 0 || output.length() > MediaInput.MAX_MP4_BYTES)
+                    throw new IOException("输出 MP4 不能为空或大于 100 MB");
                 return;
             }
             throw new IOException("MP4 须包含 AVC (H.264) 或 HEVC (H.265) 视频");
         } finally {
             extractor.release();
-        }
-    }
-
-    private static void checkContainerDuration(File source) throws IOException {
-        MediaMetadataRetriever metadata = new MediaMetadataRetriever();
-        try {
-            metadata.setDataSource(source.getAbsolutePath());
-            // Retain the previous input duration limit even if a discarded track runs longer.
-            long durationMs = Long.parseLong(metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION));
-            if (durationMs < MIN_DURATION_US / 1000 || durationMs > MAX_DURATION_US / 1000)
-                throw new IOException(LIMITS);
-        } catch (NumberFormatException e) {
-            throw new IOException(LIMITS, e);
-        } finally {
-            metadata.release();
         }
     }
 
@@ -72,7 +54,7 @@ final class VideoImport {
         int height = format.getInteger(MediaFormat.KEY_HEIGHT);
         long duration = format.getLong(MediaFormat.KEY_DURATION);
         if (width < 1 || height < 1 || width > MAX_SIDE || height > MAX_SIDE
-                || duration < MIN_DURATION_US || duration > MAX_DURATION_US) throw new IOException(LIMITS);
+                || duration <= 0) throw new IOException(LIMITS);
         return duration;
     }
 
@@ -116,15 +98,15 @@ final class VideoImport {
                 final boolean audio = audioOut >= 0 && trackIndex == audioTrack;
                 long size = extractor.getSampleSize();
                 long timeUs = extractor.getSampleTime();
-                if (size <= 0 || size > Media.MAX_BYTES - payloadBytes) {
+                if (size <= 0 || size > MediaInput.MAX_MP4_BYTES - payloadBytes) {
                     if (audio) { extractor.advance(); continue; }
-                    throw new IOException("MP4 样本为空或视频数据大于 16 MiB");
+                    throw new IOException("MP4 样本为空或视频数据大于 100 MB");
                 }
                 if (audio) {
                     // Audio priming timestamps can be negative; drop only those samples.
                     if (timeUs < 0) { extractor.advance(); continue; }
                 } else {
-                    if (timeUs < 0 || timeUs > Long.MAX_VALUE - MAX_DURATION_US)
+                    if (timeUs < 0 || timeUs > Long.MAX_VALUE - durationUs)
                         throw new IOException("MP4 时间戳无效");
                     minTimeUs = Math.min(minTimeUs, timeUs);
                     maxTimeUs = Math.max(maxTimeUs, timeUs);
@@ -135,7 +117,7 @@ final class VideoImport {
                 if (!audio && (flags & ~MediaExtractor.SAMPLE_FLAG_SYNC) != 0)
                     throw new IOException("不支持加密或不完整的 MP4 样本");
                 if (size > sample.capacity()) sample = ByteBuffer.allocateDirect(
-                        Math.max((int) size, sample.capacity() * 2));
+                        (int) Math.min(MediaInput.MAX_MP4_BYTES, Math.max(size, sample.capacity() * 2L)));
                 sample.clear();
                 int n = extractor.readSampleData(sample, 0);
                 if (n != size) throw new IOException("无法读取 MP4 样本");
@@ -146,8 +128,8 @@ final class VideoImport {
                     sync |= key;
                     info.set(0, n, timeUs, key ? MediaCodec.BUFFER_FLAG_KEY_FRAME : 0);
                     muxer.writeSampleData(track, sample, info);
-                    payloadBytes += n;
                 }
+                payloadBytes += n;
                 extractor.advance();
             }
             if (!sync) throw new IOException("MP4 没有可播放的关键帧");

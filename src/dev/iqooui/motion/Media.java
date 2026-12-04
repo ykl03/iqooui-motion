@@ -7,7 +7,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 
 final class Media {
-    static final int MAX_BYTES = 16 * 1024 * 1024;
+    static final int MAX_BYTES = MediaInput.MAX_IMAGE_BYTES;
     static final String HERO = "hero", BG = "bg";
     static boolean valid(String slot) { return HERO.equals(slot) || BG.equals(slot); }
 
