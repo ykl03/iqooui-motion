@@ -36,7 +36,13 @@
 
 ## 从旧包名迁移
 
-新包名为 `io.github.ykl03.iqoo_motion`，可与旧包 `dev.iqooui.motion` 并存，不能覆盖升级。先覆盖安装旧包名迁移版，在「素材与设置迁移」导出 ZIP；再安装新包，在同一位置导入 ZIP。备份包含卡片、背景、音频、音量和显示开关，不包含直驱联动、更新偏好或 LSPosed 作用域。导入成功后，在 LSPosed 停用旧模块、启用新模块并重新勾选作用域；确认正常前不要卸载旧包或删除备份。
+新包名为 `io.github.ykl03.iqoo_motion`，可与旧包 `dev.iqooui.motion` 并存，不能覆盖升级。
+
+1. 从 [2.2.2 发布页](https://github.com/ykl03/iqooui-motion/releases/tag/v2.2.2) 下载 [旧包名迁移版](https://github.com/ykl03/iqooui-motion/releases/download/v2.2.2/AboutMotion-2.2.2-legacy-migration.apk)，覆盖安装旧应用。在「素材与设置迁移」导出 ZIP。
+2. 安装[新包正式版](https://github.com/ykl03/iqooui-motion/releases/latest)，从同一位置导入刚才的 ZIP。**导入会替换新包内的卡片、背景、音频、音量和显示开关；备份里没有的素材会被清除。** 不会改动旧包数据，也不会迁移直驱联动、更新偏好或 LSPosed 作用域。
+3. 在 LSPosed 停用旧模块、启用新模块并重新勾选作用域。确认新包的素材与功能正常前，不要卸载旧包或删除备份。
+
+迁移完成后，可在 [LSPosed 模块索引](https://modules.lsposed.org/module/io.github.ykl03.iqoo_motion/) 查找同包名的后续版本；索引可能晚于 GitHub 发布。
 
 ## 安装
 
