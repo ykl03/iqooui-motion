@@ -35,7 +35,11 @@ final class MigrationBackup {
                 File src = new File(dir, name);
                 if (!src.isFile()) continue;
                 zip.putNextEntry(new ZipEntry(name));
-                try (InputStream in = new FileInputStream(src)) { copy(in, zip, limit(name)); }
+                // Switch markers encode presence only. Older UI versions write a byte to some
+                // markers; normalize those into the empty entries required by backup-v1.
+                if (!name.startsWith("scope_")) {
+                    try (InputStream in = new FileInputStream(src)) { copy(in, zip, limit(name)); }
+                }
                 zip.closeEntry();
             }
             zip.putNextEntry(new ZipEntry("backup-complete"));

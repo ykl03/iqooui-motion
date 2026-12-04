@@ -549,7 +549,11 @@ public final class PickerActivity extends Activity {
                 else MigrationBackup.importFrom(getFilesDir(), getContentResolver().openInputStream(uri));
                 message = export ? "备份已导出" : "导入完成，请重新打开对应的系统页面";
             } catch (IOException | RuntimeException e) {
-                message = export ? "导出失败，请重新选择保存位置" : "导入失败，请检查备份文件和可用空间";
+                android.util.Log.w("AboutMotion", export ? "Backup export failed" : "Backup import failed", e);
+                if (export) message = "导出未完成。已生成的 ZIP 可能不完整，请勿用于恢复";
+                else if ("Incomplete backup".equals(e.getMessage()))
+                    message = "备份不完整：缺少完成标记，未修改现有素材";
+                else message = "导入失败，请检查备份格式和可用空间";
             }
             final String result = message;
             runOnUiThread(() -> {

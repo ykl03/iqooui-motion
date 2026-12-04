@@ -11,6 +11,8 @@ public final class MigrationBackupTest {
             Files.write(old.resolve("hero"), new byte[]{1, 2, 3});
             Files.write(old.resolve("volume"), new byte[]{'0', '.', '5'});
             Files.createFile(old.resolve("scope_hero_autoplay.disabled"));
+            Files.write(old.resolve("scope_dialer.disabled"), new byte[]{1});
+            Files.write(old.resolve("scope_sub.disabled"), new byte[]{1});
             Files.createFile(old.resolve("experimental-charge.enabled"));
             Files.createFile(next.resolve("bg"));
             ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -18,6 +20,10 @@ public final class MigrationBackupTest {
             MigrationBackup.importFrom(next.toFile(), new ByteArrayInputStream(out.toByteArray()));
             for (String n : new String[]{"hero", "volume", "scope_hero_autoplay.disabled"})
                 if (!java.util.Arrays.equals(Files.readAllBytes(old.resolve(n)), Files.readAllBytes(next.resolve(n)))) throw new AssertionError(n);
+            for (String n : new String[]{"scope_dialer.disabled", "scope_sub.disabled"}) {
+                if (Files.size(next.resolve(n)) != 0 || Files.size(old.resolve(n)) != 1)
+                    throw new AssertionError("Marker normalization failed: " + n);
+            }
             if (Files.exists(next.resolve("bg")) || Files.exists(next.resolve("experimental-charge.enabled"))) throw new AssertionError("unexpected files");
             for (String invalid : new String[]{"../hero", "unknown", "volume"}) {
                 out.reset();
