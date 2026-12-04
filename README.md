@@ -34,6 +34,10 @@
 在其它 ROM 上模块不会生效，也不会导致系统应用崩溃：所有注入点都按包名与类名匹配，
 匹配不到就跳过。
 
+## 从旧包名迁移
+
+新包名为 `io.github.ykl03.iqoo_motion`，可与旧包 `dev.iqooui.motion` 并存，不能覆盖升级。先覆盖安装旧包名迁移版，在「素材与设置迁移」导出 ZIP；再安装新包，在同一位置导入 ZIP。备份包含卡片、背景、音频、音量和显示开关，不包含直驱联动、更新偏好或 LSPosed 作用域。导入成功后，在 LSPosed 停用旧模块、启用新模块并重新勾选作用域；确认正常前不要卸载旧包或删除备份。
+
 ## 安装
 
 1. 在 [GitHub Releases](https://github.com/ykl03/iqooui-motion/releases) 的 Assets 中下载 `AboutMotion-*.apk` 并安装（桌面名「iqooui动图」），无需自行构建。
@@ -48,6 +52,10 @@ com.vivo.systemuiplugin, com.vivo.upslide, com.vivo.SmartKey, com.vivo.upnpserve
 com.iqoopowersaving, com.vivo.smartmultiwindow, com.vivo.gamecube,
 com.vivo.familycare.local, com.vivo.assistant, com.vivo.connbase, com.vivo.audiofx
 ```
+
+## 应用更新
+
+打开模块应用时默认自动检查 GitHub 最新正式版，最多每 24 小时发起一次自动检查，不在后台轮询。发现新版本后，可勾选「不再提醒此版本」；后续正式版仍会提示。也可以关闭「自动检查更新」，或随时手动检查。应用只查询公开版本信息，通过浏览器打开发布页，不自动下载或安装 APK。
 
 ## 素材建议
 

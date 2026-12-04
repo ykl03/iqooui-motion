@@ -74,8 +74,7 @@ adb logcat -s AboutMotion                                            # 模块自
 
 ## 应用标识
 
-包名 `dev.iqooui.motion`，Provider `dev.iqooui.motion.images`。若 fork 后要改包名，需同步修改：
-`AndroidManifest.xml`、`assets/xposed/META-INF/xposed/java_init.list`、`ImageStore.AUTH`。
+应用 ID 为 `io.github.ykl03.iqoo_motion`，Provider 为 `io.github.ykl03.iqoo_motion.images`。改应用 ID 时同步更新清单和 `ImageStore.AUTH`。Java 类仍在 `dev.iqooui.motion` 命名空间；仅改应用 ID 时，不要改 `java_init.list` 中实际入口类的路径。
 
 ## CI
 

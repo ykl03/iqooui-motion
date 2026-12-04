@@ -14,7 +14,7 @@ import java.io.FileNotFoundException;
 
 public final class ImageStore extends ContentProvider {
     static final String[] CLIENTS = {"com.android.settings", "com.android.incallui", "com.android.phone", "com.greenpoint.android.mc10086.activity"};
-    static final String AUTH = "dev.iqooui.motion.images";
+    static final String AUTH = "io.github.ykl03.iqoo_motion.images";
     static final String HERO_LOOP = "hero_loop";
     static final String HERO_AUTOPLAY = "hero_autoplay";
     static final String HERO_SOUND = "hero_sound";

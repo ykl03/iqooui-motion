@@ -32,10 +32,13 @@ import java.util.concurrent.Executors;
 
 /** Settings UI: hero card, page backgrounds, playback options. */
 public final class PickerActivity extends Activity {
-    private static final int PICK_HERO = 101, PICK_BG = 102, PICK_AUDIO = 103;
+    private static final int PICK_HERO = 101, PICK_BG = 102, PICK_AUDIO = 103, EXPORT_BACKUP = 104, IMPORT_BACKUP = 105;
     private static final int BG_COLOR = 0xFFF4F6FB, CARD = 0xFFFFFFFF, TEXT = 0xFF17181C,
             SUB = 0xFF6B7280, ACCENT = 0xFF4C63E6, LINE = 0xFFE8EAF1;
     private static final ExecutorService IO = Executors.newSingleThreadExecutor();
+    private static final ExecutorService UPDATE_IO = Executors.newSingleThreadExecutor();
+    private static final long UPDATE_INTERVAL = 24 * 60 * 60 * 1000L;
+    private boolean checkingUpdates, resumed;
     private LinearLayout panel;
     private TextView heroStatus, bgStatus, volumeLabel, audioStatus;
     private Button heroPick, bgPick, heroClear, bgClear, audioPick, audioClear;
@@ -241,6 +244,22 @@ public final class PickerActivity extends Activity {
             }
         });
 
+        LinearLayout updates = card();
+        section(updates, "应用更新");
+        updates.addView(label("当前版本：" + installedVersion(), 13, SUB, false));
+        switchRow(updates, "自动检查更新", "打开应用时检查 GitHub 正式版，最多每天一次。",
+                updatePrefs().getBoolean("auto", true), (button, enabled) -> {
+                    updatePrefs().edit().putBoolean("auto", enabled).apply();
+                    if (enabled) checkUpdates(false);
+                });
+        button(updates, "检查更新", false, v -> checkUpdates(true));
+
+        LinearLayout migration = card();
+        section(migration, "素材与设置迁移");
+        migration.addView(label("备份包含卡片、背景、音频及显示设置。直驱供电、更新偏好和 LSPosed 作用域不迁移。", 13, SUB, false));
+        button(migration, "导出备份", false, v -> pickBackup(true));
+        button(migration, "导入备份", false, v -> pickBackup(false));
+
         // Footer
         LinearLayout footer = card();
         section(footer, "说明");
@@ -283,7 +302,79 @@ public final class PickerActivity extends Activity {
         } catch (IOException e) { notifyUser("无法保存音量"); }
     }
 
-    @Override protected void onResume() { super.onResume(); if (heroStatus != null) refresh(); }
+    @Override protected void onResume() {
+        super.onResume();
+        resumed = true;
+        if (heroStatus != null) refresh();
+        checkUpdates(false);
+    }
+
+    @Override protected void onPause() {
+        resumed = false;
+        super.onPause();
+    }
+
+    private android.content.SharedPreferences updatePrefs() {
+        return getSharedPreferences("updates", MODE_PRIVATE);
+    }
+
+    private String installedVersion() {
+        try {
+            String version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            return version == null ? "未知" : version;
+        } catch (android.content.pm.PackageManager.NameNotFoundException e) { return "未知"; }
+    }
+
+    private void checkUpdates(boolean manual) {
+        if (checkingUpdates) { if (manual) notifyUser("正在检查更新…"); return; }
+        android.content.SharedPreferences prefs = updatePrefs();
+        long now = System.currentTimeMillis(), last = prefs.getLong("last_check", 0L);
+        if (!manual && (!prefs.getBoolean("auto", true)
+                || (now >= last && now - last < UPDATE_INTERVAL))) return;
+        prefs.edit().putLong("last_check", now).apply();
+        checkingUpdates = true;
+        if (manual) notifyUser("正在检查更新…");
+        UPDATE_IO.execute(() -> {
+            String tag = null;
+            try { tag = GitHubUpdates.latestStableTag(); }
+            catch (Exception ignored) { }
+            final String latest = tag;
+            runOnUiThread(() -> {
+                checkingUpdates = false;
+                if (!resumed || isFinishing() || isDestroyed()) return;
+                if (!manual && !prefs.getBoolean("auto", true)) return;
+                if (latest == null) {
+                    if (manual) notifyUser("无法连接 GitHub 或读取正式版，请稍后重试");
+                } else if (ReleaseVersion.isNewer(latest, installedVersion())) {
+                    if (manual || !latest.equals(prefs.getString("skipped_tag", ""))) showUpdate(latest);
+                } else if (manual) notifyUser("没有可用的正式版更新");
+            });
+        });
+    }
+
+    private void showUpdate(String tag) {
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(24), dp(14), dp(24), 0);
+        body.addView(label("当前：" + installedVersion() + "    最新：" + tag.substring(1)
+                + "\n前往 GitHub 下载新版 APK。", 15, TEXT, false));
+        android.widget.CheckBox skip = new android.widget.CheckBox(this);
+        skip.setText("不再提醒此版本");
+        skip.setChecked(tag.equals(updatePrefs().getString("skipped_tag", "")));
+        skip.setOnCheckedChangeListener((button, checked) -> {
+            android.content.SharedPreferences.Editor editor = updatePrefs().edit();
+            if (checked) editor.putString("skipped_tag", tag);
+            else editor.remove("skipped_tag");
+            editor.apply();
+        });
+        body.addView(skip);
+        new android.app.AlertDialog.Builder(this).setTitle("发现新版本").setView(body)
+                .setNegativeButton("稍后", null)
+                .setPositiveButton("前往 GitHub", (dialog, which) -> {
+                    try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(GitHubUpdates.releasePage(tag)))); }
+                    catch (RuntimeException e) { notifyUser("无法打开 GitHub 发布页"); }
+                }).show();
+    }
 
     private void setScope(String scope, boolean enabled) {
         File marker = new File(getFilesDir(), "scope_" + scope + ".disabled");
@@ -427,12 +518,53 @@ public final class PickerActivity extends Activity {
         });
     }
 
+    private void pickBackup(boolean export) {
+        if (busy) return;
+        Intent intent = new Intent(export ? Intent.ACTION_CREATE_DOCUMENT : Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType(export ? "application/zip" : "*/*");
+        if (export) intent.putExtra(Intent.EXTRA_TITLE, "iqooui-motion-backup.zip");
+        try { startActivityForResult(intent, export ? EXPORT_BACKUP : IMPORT_BACKUP); }
+        catch (RuntimeException e) { notifyUser("找不到系统文件选择器"); }
+    }
+
+    private void transferBackup(Uri uri, boolean export) {
+        if (busy) return;
+        busy = true;
+        refresh();
+        IO.execute(() -> {
+            String message;
+            try {
+                if (export) MigrationBackup.exportTo(getFilesDir(), getContentResolver().openOutputStream(uri, "wt"));
+                else MigrationBackup.importFrom(getFilesDir(), getContentResolver().openInputStream(uri));
+                message = export ? "备份已导出" : "导入完成，请重新打开对应的系统页面";
+            } catch (IOException | RuntimeException e) {
+                message = export ? "导出失败，请重新选择保存位置" : "导入失败，请检查备份文件和可用空间";
+            }
+            final String result = message;
+            runOnUiThread(() -> {
+                busy = false;
+                if (!isDestroyed() && !isFinishing()) {
+                    refresh(); notifyUser(result);
+                }
+            });
+        });
+    }
+
     @Override protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code,result,data);
-        if (result != RESULT_OK || data == null || busy || (code != PICK_HERO && code != PICK_BG && code != PICK_AUDIO)) return;
+        if (result != RESULT_OK || data == null || busy) return;
         Uri src = data.getData();
         if (src == null || !"content".equals(src.getScheme())) return;
+        if (code == EXPORT_BACKUP) { transferBackup(src, true); return; }
+        if (code == IMPORT_BACKUP) {
+            new android.app.AlertDialog.Builder(this).setTitle("导入备份？")
+                    .setMessage("这会替换当前应用内的素材和显示设置，不会修改旧包的数据。")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("导入", (dialog, which) -> transferBackup(src, false)).show();
+            return;
+        }
         if (code == PICK_AUDIO) { importAudio(src); return; }
+        if (code != PICK_HERO && code != PICK_BG) return;
         String slot = code == PICK_HERO ? Media.HERO : Media.BG;
         busy = true; refresh();
         IO.execute(() -> {
