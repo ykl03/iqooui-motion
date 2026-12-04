@@ -22,23 +22,28 @@ public final class MediaInputTest {
             }
         };
     }
-    private static void check(File out, int length, boolean mp4, boolean allowed) throws Exception {
+    private static void check(File out, int length, boolean mp4, int mp4Limit, boolean allowed) throws Exception {
         try {
-            boolean actual = MediaInput.stage(fixture(length, mp4), out);
-            if (!allowed || actual != mp4 || out.length() != length) throw new AssertionError("Unexpected staged result: " + length);
+            boolean actual = MediaInput.stage(fixture(length, mp4), out, mp4Limit);
+            if (!allowed || actual != mp4 || out.length() != length)
+                throw new AssertionError("Unexpected staged result: " + length);
         } catch (IOException ex) {
-            if (allowed || !(ex.getMessage().contains("超过") || (length == 0 && ex.getMessage().contains("空")))) throw ex;
+            if (allowed) throw ex;
+            if (!ex.getMessage().contains("超过") && !ex.getMessage().contains("空"))
+                throw new AssertionError(ex.getMessage());
         }
     }
     public static void main(String[] args) throws Exception {
+        if (MediaInput.MAX_MP4_BYTES != 500_000_000 || !"500 MB".equals(MediaInput.MP4_LIMIT))
+            throw new AssertionError("Limit constant changed");
         File out = Files.createTempFile("media-stage", ".tmp").toFile();
         try {
-            check(out, 100_000_000, true, true);
-            check(out, 100_000_001, true, false);
-            check(out, 16 * 1024 * 1024, false, true);
-            check(out, 16 * 1024 * 1024 + 1, false, false);
-            check(out, 0, false, false);
-            System.out.println("PASS: MP4 100 MB, image 16 MiB, empty input");
+            check(out, 4096, true, 4096, true);
+            check(out, 4097, true, 4096, false);
+            check(out, 16 * 1024 * 1024, false, 4096, true);
+            check(out, 16 * 1024 * 1024 + 1, false, 4096, false);
+            check(out, 0, false, 4096, false);
+            System.out.println("PASS: MP4 limit parameter, 500 MB cap, image 16 MiB, empty input");
         } finally { Files.deleteIfExists(out.toPath()); }
     }
 }

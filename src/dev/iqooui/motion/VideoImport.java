@@ -11,8 +11,8 @@ import java.nio.ByteBuffer;
 
 /** Copies one encoded video track into a silent MP4 without decoding any frames. */
 final class VideoImport {
-    private static final int MAX_SIDE = 1920;
-    private static final String LIMITS = "MP4 长边不能超过 1920 像素，且须包含有效的视频时长";
+    private static final int MAX_SIDE = 3840;
+    private static final String LIMITS = "MP4 长边不能超过 3840 像素，且须包含有效的视频时长";
 
     private VideoImport() { }
 
@@ -20,7 +20,7 @@ final class VideoImport {
     static void remux(File source, File output) throws IOException {
         long sourceSize = source.length();
         if (sourceSize <= 0 || sourceSize > MediaInput.MAX_MP4_BYTES)
-            throw new IOException("MP4 不能为空或大于 100 MB");
+            throw new IOException("MP4 不能为空或大于 " + MediaInput.MP4_LIMIT);
         MediaExtractor extractor = new MediaExtractor();
         try {
             extractor.setDataSource(source.getAbsolutePath());
@@ -38,7 +38,7 @@ final class VideoImport {
                 int audioTrack = selectAudio(extractor);
                 writeVideo(extractor, format, rotation, durationUs, audioTrack, output);
                 if (output.length() <= 0 || output.length() > MediaInput.MAX_MP4_BYTES)
-                    throw new IOException("输出 MP4 不能为空或大于 100 MB");
+                    throw new IOException("输出 MP4 不能为空或大于 " + MediaInput.MP4_LIMIT);
                 return;
             }
             throw new IOException("MP4 须包含 AVC (H.264) 或 HEVC (H.265) 视频");
@@ -100,7 +100,7 @@ final class VideoImport {
                 long timeUs = extractor.getSampleTime();
                 if (size <= 0 || size > MediaInput.MAX_MP4_BYTES - payloadBytes) {
                     if (audio) { extractor.advance(); continue; }
-                    throw new IOException("MP4 样本为空或视频数据大于 100 MB");
+                    throw new IOException("MP4 样本为空或视频数据大于 " + MediaInput.MP4_LIMIT);
                 }
                 if (audio) {
                     // Audio priming timestamps can be negative; drop only those samples.

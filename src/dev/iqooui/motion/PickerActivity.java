@@ -263,7 +263,7 @@ public final class PickerActivity extends Activity {
         // Footer
         LinearLayout footer = card();
         section(footer, "说明");
-        TextView note = label("支持图片、GIF、WebP 和 MP4。MP4 最大 100 MB，不限制时长，长边不超过 1920 像素。自定义音频最大 16 MiB，页面背景保持静音。"
+        TextView note = label("支持图片、GIF、WebP 和 MP4。MP4 或壁纸引擎 mpkg 最大 500 MB，不限制时长，长边不超过 3840 像素；mpkg 只取其中内嵌的 MP4。自定义音频最大 16 MiB，页面背景保持静音。"
                 + "清除仅还原系统图，不会改动主题包。修改后重新进入对应页面生效。", 13, SUB, false);
         note.setLineSpacing(dp(3), 1f);
         footer.addView(note);
@@ -449,12 +449,12 @@ public final class PickerActivity extends Activity {
     }
     private void pick(int code) {
         new android.app.AlertDialog.Builder(this).setTitle("选择媒体类型")
-                .setItems(new String[]{"图片 / GIF / WebP", "MP4 视频"},
+                .setItems(new String[]{"图片 / GIF / WebP", "视频（MP4 / mpkg）"},
                         (dialog, which) -> openPicker(code, which == 1)).show();
     }
     private void openPicker(int code, boolean video) {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                .setType(video ? "video/mp4" : "image/*");
+                .setType(video ? "*/*" : "image/*");
         if (video) i.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI,
                 android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Documents"));
         Intent documents = new Intent(i).setPackage("com.android.documentsui");
@@ -573,16 +573,36 @@ public final class PickerActivity extends Activity {
             File temp = null, input = null;
             try {
                 input = File.createTempFile("import-media-", ".tmp", getCacheDir());
-                boolean mp4 = MediaInput.stage(getContentResolver().openInputStream(src), input);
+                long declared = MediaInput.contentSize(getContentResolver(), src);
+                if (declared > MediaInput.MAX_MP4_BYTES)
+                    throw new IOException("文件大于 " + MediaInput.MP4_LIMIT);
+                long usable = getCacheDir().getUsableSpace();
+                if (declared > 0 && usable < declared * 2 + (64L << 20))
+                    throw new IOException("存储空间不足，导入这段视频至少需要 "
+                            + ((declared * 2 + (64L << 20)) >> 20) + " MB 可用空间");
+                boolean video = MediaInput.stage(getContentResolver().openInputStream(src), input);
                 temp = File.createTempFile("import-", ".tmp", getFilesDir());
-                if (mp4) {
-                    VideoImport.remux(input, temp);
+                if (video) {
+                    File source = input;
+                    boolean packed = false;
+                    if (MpkgImport.looksLike(input)) {
+                        source = File.createTempFile("mpkg-video-", ".mp4", getCacheDir());
+                        packed = true;
+                        MpkgImport.extractMp4(input, source);
+                    }
+                    boolean sourceAudio, keptAudio;
+                    try {
+                        VideoImport.remux(source, temp);
+                        sourceAudio = hasAudio(source);
+                        keptAudio = hasAudio(temp);
+                    } finally {
+                        if (packed) source.delete();
+                    }
                     try (RandomAccessFile out = new RandomAccessFile(temp, "rw")) { out.getFD().sync(); }
-                    boolean sourceAudio = hasAudio(input);
-                    boolean keptAudio = hasAudio(temp);
-                    message = !sourceAudio ? "视频已保存（该文件没有音轨）"
-                            : keptAudio ? "视频已保存（含原声）"
-                            : "视频已保存（音轨编码不受支持，已静音）";
+                    String prefix = packed ? "mpkg 内视频已保存" : "视频已保存";
+                    message = prefix + (!sourceAudio ? "（该文件没有音轨）"
+                            : keptAudio ? "（含原声）"
+                            : "（音轨编码不受支持，已静音）");
                 } else {
                     byte[] bytes = load(new java.io.FileInputStream(input));
                     if (ClipFrames.isClip(bytes)) throw new IOException("请选择 GIF、WebP、PNG、JPEG 或 MP4");
