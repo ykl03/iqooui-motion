@@ -94,10 +94,6 @@ public final class AboutHook {
             hookExternalSettingsPages();
             hookPageBackgroundPause();
             hookVisibility();
-        } else if ("com.android.contacts".equals(pkg)) {
-            hookDialerPages();
-            hookPageBackgroundPause();
-            hookVisibility();
         } else if ("com.greenpoint.android.mc10086.activity".equals(pkg)) {
             hookPageBackground(cl, "com.dialer.activities.DialerActivity", "dialpad_coordinator", "dialer");
             hookPageBackgroundPause();
@@ -273,32 +269,11 @@ public final class AboutHook {
                 try {
                     android.app.Activity activity = (android.app.Activity) chain.getThisObject();
                     if (isExternalSettingsPage(activity) && isFullScreenPage(activity))
-                        refreshPageBackground(activity, null, "sub", 0);
+                        refreshPageBackground(activity, null, ExternalSettings.backgroundScope(activity.getPackageName()), 0);
                 } catch (RuntimeException e) { log("plugin settings resume failed: " + e); }
                 return result;
             });
         } catch (ReflectiveOperationException | RuntimeException e) { log("plugin settings hook failed: " + e); }
-    }
-
-    /** Dialer page uses the explicit "dialer" scope, default off. */
-    private static void hookDialerPages() {
-        for (String[] trigger : new String[][]{{"onCreate", "android.os.Bundle"}, {"onStart", null}, {"onResume", null}}) {
-            try {
-                java.lang.reflect.Method m = trigger[1] == null
-                        ? method(android.app.Activity.class, trigger[0])
-                        : method(android.app.Activity.class, trigger[0], android.os.Bundle.class);
-                MODULE.hook(m).intercept(chain -> {
-                    Object result = chain.proceed();
-                    try {
-                        android.app.Activity activity = (android.app.Activity) chain.getThisObject();
-                        if (ExternalSettings.isPage(activity.getPackageName(), activity.getClass().getName())
-                                && isFullScreenPage(activity))
-                            refreshPageBackground(activity, null, "dialer", 0);
-                    } catch (RuntimeException e) { log("dialer trigger failed: " + e); }
-                    return result;
-                });
-            } catch (ReflectiveOperationException | RuntimeException ignore) { }
-        }
     }
 
     private static void hookPageBackgroundPause() {
@@ -314,7 +289,7 @@ public final class AboutHook {
                         try {
                             android.app.Activity activity = (android.app.Activity) chain.getThisObject();
                             if (isExternalSettingsPage(activity) && isFullScreenPage(activity))
-                                refreshPageBackground(activity, null, "sub", 0);
+                                refreshPageBackground(activity, null, ExternalSettings.backgroundScope(activity.getPackageName()), 0);
                         } catch (RuntimeException e) { log("external trigger failed: " + e); }
                         return result;
                     });
@@ -486,6 +461,7 @@ public final class AboutHook {
             // Custom audio is independent of the card media, so it also plays for a still image.
             if (autoplay && sound && image.isAttachedToWindow() && image.isShown())
                 HeroAudio.start(image.getContext());
+            if (!autoplay || info.mp4) unwatch(image);
             if (info.mp4) {
                 if (!isReplacement(original)) {
                     // Show the last decoded frame at once so the stock photo never flashes.
@@ -505,10 +481,13 @@ public final class AboutHook {
             if (!loop && prior != null) {
                 // OEM rebinding of the same card must not restart a one-shot animation.
                 if (image.getDrawable() != prior) image.setImageDrawable(prior);
-                sync(image);
+                if (autoplay) watchHeroAnimation(image, prior);
                 return;
             }
-            if (isReplacement(original) && prior == null) { sync(image); return; }
+            if (isReplacement(original) && prior == null) {
+                if (autoplay && original instanceof HeroDrawable) watchHeroAnimation(image, (HeroDrawable) original);
+                return;
+            }
             if (prior != null) {
                 oneShotBindings.remove(image);
                 original = prior.original;
@@ -528,7 +507,7 @@ public final class AboutHook {
                     oneShotImages.add(animated);
                     oneShotPending.add(animated);
                 }
-                watch(image, animated);
+                if (autoplay) watchHeroAnimation(image, wrapper);
             }
             log("hero photo replaced; original intrinsic=" + original.getIntrinsicWidth()
                     + "x" + original.getIntrinsicHeight());
@@ -658,6 +637,22 @@ public final class AboutHook {
         }
         if (view.isAttachedToWindow() && view.isShown() && view.getWindowVisibility() == View.VISIBLE) { if (!d.isRunning()) d.start(); }
         else if (d.isRunning()) d.stop();
+    }
+
+    private static void watchHeroAnimation(ImageView image, HeroDrawable wrapper) {
+        if (!(wrapper.media instanceof Animatable)) return;
+        Animatable drawable = (Animatable) wrapper.media;
+        if (running.get(image) == drawable) sync(image);
+        else watch(image, drawable);
+    }
+
+    private static void unwatch(View view) {
+        synchronized (watchers) {
+            View.OnAttachStateChangeListener listener = watchers.remove(view);
+            if (listener != null) view.removeOnAttachStateChangeListener(listener);
+            Animatable drawable = running.remove(view);
+            if (drawable != null && drawable.isRunning()) drawable.stop();
+        }
     }
 
     private static void watch(View view, Animatable drawable) {

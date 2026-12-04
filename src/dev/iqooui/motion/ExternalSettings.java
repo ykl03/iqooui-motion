@@ -15,6 +15,10 @@ final class ExternalSettings {
         return false;
     }
 
+    static String backgroundScope(String pkg) {
+        return "com.android.contacts".equals(pkg) ? "dialer" : "sub";
+    }
+
     static boolean isUiProcess(String pkg, String process) {
         if (!supports(pkg)) return false;
         // connbase hosts its settings Activity in the shared "com.vivo.handoff" process.
