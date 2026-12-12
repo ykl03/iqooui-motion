@@ -27,14 +27,25 @@ final class GameDirectCharge {
 
     static void install(XposedModule module, ClassLoader loader) throws ReflectiveOperationException {
         Class<?> manager = Class.forName("com.vivo.gameassistant.r", false, loader);
-        Class<?> controller = Class.forName("if.c", false, loader);
-        Class<?> callback = Class.forName("fi.e", false, loader);
         Method lifecycle = method(manager, "x1", void.class, boolean.class);
+        Method getter = manager.getDeclaredMethod("c0");
+        String controllerName = getter.getReturnType().getName();
+        // Match reviewed GameCube interfaces only. Obfuscated classes can still exist
+        // after an OTA while pointing to an entirely unrelated feature.
+        final String callbackName;
+        switch (controllerName) {
+            case "if.c": callbackName = "fi.e"; break;
+            case "df.c": callbackName = "ai.e"; break; // GameCube 15.0.08.01_de
+            default: throw new NoSuchMethodException("Unsupported GameCube charge controller: " + controllerName);
+        }
+        Class<?> controller = Class.forName(controllerName, false, loader);
+        Class<?> callback = Class.forName(callbackName, false, loader);
         Method current = method(manager, "c0", controller);
         Method open = method(controller, "isOpen", boolean.class);
         Method request = method(controller, "p0", void.class, boolean.class, callback);
         Field context = manager.getDeclaredField("U");
-        if (context.getType() != Context.class || Modifier.isStatic(context.getModifiers())) return;
+        if (context.getType() != Context.class || Modifier.isStatic(context.getModifiers()))
+            throw new NoSuchFieldException("Unsupported GameCube charge context");
         context.setAccessible(true);
         Handler main = new Handler(Looper.getMainLooper());
         final class Watch extends BroadcastReceiver {
@@ -156,7 +167,7 @@ final class GameDirectCharge {
             if (entering && onMain) watch.enter(owner);
             return result;
         });
-        Log.i(TAG, "Stock game lifecycle hook installed");
+        Log.i(TAG, "Stock game lifecycle hook installed (controller=" + controllerName + ")");
     }
 
     private static Method method(Class<?> owner, String name, Class<?> result, Class<?>... args)
