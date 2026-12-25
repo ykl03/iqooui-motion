@@ -168,7 +168,46 @@ public final class AboutHook {
                 schedule(chain.getThisObject());
                 return r;
             });
+            // Some OriginOS releases override lifecycle methods without calling the
+            // framework implementation. Hook the concrete Activity too, so Home always
+            // stops card audio even when the generic Activity hook is bypassed.
+            hookDeclaredLifecycle(act, "onPause");
+            hookDeclaredLifecycle(act, "onStop");
+            hookDeclaredFocusLoss(act);
         } catch (Throwable t) { log("activity hook failed: " + t); }
+    }
+
+    private static void hookDeclaredLifecycle(Class<?> activityClass, String name) {
+        try {
+            Method lifecycle = activityClass.getDeclaredMethod(name);
+            lifecycle.setAccessible(true);
+            MODULE.hook(lifecycle).intercept(chain -> {
+                stopActivityPlayback((android.app.Activity) chain.getThisObject());
+                return chain.proceed();
+            });
+            log("hooked concrete " + activityClass.getName() + "." + name);
+        } catch (NoSuchMethodException ignored) {
+            // The framework implementation is inherited; the generic hook is enough.
+        } catch (Throwable t) {
+            log("concrete lifecycle hook failed for " + name + ": " + t);
+        }
+    }
+
+    private static void hookDeclaredFocusLoss(Class<?> activityClass) {
+        try {
+            Method focus = activityClass.getDeclaredMethod("onWindowFocusChanged", boolean.class);
+            focus.setAccessible(true);
+            MODULE.hook(focus).intercept(chain -> {
+                if (!((Boolean) chain.getArg(0)))
+                    stopActivityPlayback((android.app.Activity) chain.getThisObject());
+                return chain.proceed();
+            });
+            log("hooked concrete " + activityClass.getName() + ".onWindowFocusChanged");
+        } catch (NoSuchMethodException ignored) {
+            // The framework implementation is inherited; pause/stop hooks remain active.
+        } catch (Throwable t) {
+            log("concrete focus hook failed: " + t);
+        }
     }
 
     private static void schedule(Object activity) {
@@ -296,20 +335,31 @@ public final class AboutHook {
                 } catch (ReflectiveOperationException | RuntimeException ignore) { }
             }
             MODULE.hook(method(android.app.Activity.class, "onPause")).intercept(chain -> {
-                android.app.Activity activity = (android.app.Activity) chain.getThisObject();
-                PAGE_REQUEST.remove(activity);
-                java.lang.ref.WeakReference<View> ref = PAGE_ROOT.remove(activity);
-                View root = ref == null ? null : ref.get();
-                if (root != null) {
-                    HeroVideo.stopPlaybackIn(root);
-                }
-                if (activity.getClass().getName().endsWith(".OriginDeviceSettingsActivity"))
-                    HeroVideo.stopPlaybackIn(activity.getWindow().getDecorView());
-                // Leaving the card page stops the custom track even when the card is a still image.
-                HeroAudio.stop();
+                stopActivityPlayback((android.app.Activity) chain.getThisObject());
+                return chain.proceed();
+            });
+            // A few OriginOS builds keep the Activity visible while it is paused and
+            // only complete the transition in onStop. Stop again there as a final
+            // lifecycle backstop so an audio-only card cannot outlive the page.
+            MODULE.hook(method(android.app.Activity.class, "onStop")).intercept(chain -> {
+                stopActivityPlayback((android.app.Activity) chain.getThisObject());
                 return chain.proceed();
             });
         } catch (ReflectiveOperationException | RuntimeException e) { log("page pause hook failed: " + e); }
+    }
+
+    private static void stopActivityPlayback(android.app.Activity activity) {
+        if (activity == null) return;
+        PAGE_REQUEST.remove(activity);
+        java.lang.ref.WeakReference<View> ref = PAGE_ROOT.remove(activity);
+        View root = ref == null ? null : ref.get();
+        if (root != null) HeroVideo.stopPlaybackIn(root);
+        if (activity.getClass().getName().endsWith(".OriginDeviceSettingsActivity")) {
+            try { HeroVideo.stopPlaybackIn(activity.getWindow().getDecorView()); }
+            catch (RuntimeException ignored) { }
+        }
+        // Leaving the card page stops the custom track even when the card is a still image.
+        HeroAudio.stop();
     }
 
     /** Dialogs and translucent pages keep the stock look. */
